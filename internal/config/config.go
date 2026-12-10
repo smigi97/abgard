@@ -89,6 +89,21 @@ type Config struct {
 	RawSubjectKinds    []string               `json:"raw_subject_kinds"`
 	AutoAllowlistKinds []string               `json:"auto_allowlist_kinds"`
 	Admin              Admin                  `json:"admin"`
+	Enforcers          Enforcers              `json:"enforcers"`
+}
+
+// Enforcers configure push-style enforcement.
+type Enforcers struct {
+	DenyFile DenyFile `json:"deny_file"`
+}
+
+// DenyFile writes active IP blocks to an nginx geo include file.
+type DenyFile struct {
+	Enabled    bool     `json:"enabled"`
+	Enforce    bool     `json:"enforce"` // false: writes <path>.dryrun
+	Path       string   `json:"path"`
+	Interval   Duration `json:"interval"`
+	MaxEntries int      `json:"max_entries"`
 }
 
 type Listen struct {
@@ -98,8 +113,9 @@ type Listen struct {
 }
 
 type Postgres struct {
-	DSN      SecretRef `json:"dsn"`
-	MaxConns int32     `json:"max_conns"`
+	DSN        SecretRef `json:"dsn"`
+	MigrateDSN SecretRef `json:"migrate_dsn"` // optional owner role for migrations; dsn is used if empty
+	MaxConns   int32     `json:"max_conns"`
 }
 
 type Redis struct {
@@ -177,7 +193,14 @@ type Enforcement struct {
 }
 
 type Responders struct {
-	Check ResponderConfig `json:"check"`
+	Check       ResponderConfig `json:"check"`
+	AuthRequest AuthRequest     `json:"auth_request"`
+}
+
+// AuthRequest configures the nginx auth_request responder (GET /v1/auth).
+type AuthRequest struct {
+	Enforce        bool   `json:"enforce"`
+	ClientIPHeader string `json:"client_ip_header"` // set by nginx from $remote_addr
 }
 
 type ResponderConfig struct {
@@ -291,6 +314,15 @@ func (c *Config) applyDefaults() {
 	}
 	if c.AutoAllowlistKinds == nil {
 		c.AutoAllowlistKinds = []string{"account"}
+	}
+	if c.Responders.AuthRequest.ClientIPHeader == "" {
+		c.Responders.AuthRequest.ClientIPHeader = "X-Abgard-Client-IP"
+	}
+	if c.Enforcers.DenyFile.Interval == 0 {
+		c.Enforcers.DenyFile.Interval = Duration(10 * time.Second)
+	}
+	if c.Enforcers.DenyFile.MaxEntries == 0 {
+		c.Enforcers.DenyFile.MaxEntries = 50000
 	}
 	if c.Admin.RatePerSec == 0 {
 		c.Admin.RatePerSec = 5
@@ -423,6 +455,20 @@ func (c *Config) Validate() error {
 	if c.Redis.Timeout.D() <= 0 || c.Redis.Timeout.D() > time.Second {
 		add("redis.timeout must be in (0, 1s]")
 	}
+	if df := c.Enforcers.DenyFile; df.Enabled {
+		if !isAbs(df.Path) {
+			add("enforcers.deny_file.path must be an absolute path")
+		}
+		if df.Interval.D() < time.Second || df.Interval.D() > time.Hour {
+			add("enforcers.deny_file.interval must be 1s..1h")
+		}
+		if df.MaxEntries < 1 || df.MaxEntries > 1000000 {
+			add("enforcers.deny_file.max_entries must be 1..1000000")
+		}
+	}
+	if len(c.TrustedProxies) == 0 && c.Responders.AuthRequest.Enforce {
+		add("responders.auth_request needs trusted_proxies: the nginx address must be trusted")
+	}
 	if c.Admin.RatePerSec <= 0 || c.Admin.Burst < 1 {
 		add("admin.rate_per_sec and admin.burst must be positive")
 	}
@@ -482,6 +528,10 @@ func actionIndex(s string) int {
 		return 4
 	}
 	return -1
+}
+
+func isAbs(p string) bool {
+	return strings.HasPrefix(p, "/") || len(p) > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
 }
 
 // TrustedPrefixes parses trusted_proxies.

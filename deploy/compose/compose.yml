@@ -1,0 +1,140 @@
+# abgard example stack: Postgres, Redis, abgard, and nginx in front of a
+# stand-in app. Start with:
+#   ./gen-secrets.sh        (or .\gen-secrets.ps1 on Windows)
+#   docker compose up -d --build
+# Then: curl http://127.0.0.1:8080/
+# Admin CLI (inside the container; the admin listener is loopback-only):
+#   docker compose exec -e ABGARD_ADMIN_TOKEN_FILE=/run/secrets/abgard_token_ops abgard /abgard blocks list
+name: abgard
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-abgard-secrets: &abgard-secrets
+  - abgard_pepper
+  - abgard_pg_dsn
+  - abgard_pg_migrate_dsn
+  - abgard_redis_password
+  - abgard_source_shop
+  - abgard_token_nginx
+  - abgard_token_app
+  - abgard_token_ops
+  - abgard_token_prometheus
+
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    environment:
+      POSTGRES_USER: abgard_owner
+      POSTGRES_DB: abgard
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_owner_password
+    secrets: [pg_owner_password, pg_app_password]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/10-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U abgard_owner -d abgard"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    security_opt: ["no-new-privileges:true"]
+
+  redis:
+    image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+    # ACL: the default user is off; user "abgard" may only touch keys under
+    # ag: and has no dangerous commands (FLUSHALL, KEYS, CONFIG, ...).
+    # No persistence: Redis is a cache rebuilt from Postgres by reconcile.
+    entrypoint: ["/bin/sh", "/start-redis.sh"]
+    volumes:
+      - ./redis/start-redis.sh:/start-redis.sh:ro
+    secrets: [redis_password]
+    user: redis
+    tmpfs: [/tmp, /data]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/start-redis.sh", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+
+  migrate:
+    build: ../..
+    image: abgard:local
+    command: ["migrate", "-config", "/etc/abgard/config.json"]
+    volumes:
+      - ./config.json:/etc/abgard/config.json:ro
+    secrets: *abgard-secrets
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+    restart: "no"
+    <<: *hardening
+
+  abgard:
+    image: abgard:local
+    command: ["serve", "-config", "/etc/abgard/config.json"]
+    volumes:
+      - ./config.json:/etc/abgard/config.json:ro
+      - denyfile:/var/lib/abgard/nginx
+    secrets: *abgard-secrets
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks:
+      backend: {}
+      edge: { ipv4_address: 172.30.0.20 }
+    healthcheck:
+      test: ["CMD", "/abgard", "healthcheck", "-url", "http://127.0.0.1:8081/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    <<: *hardening
+
+  nginx:
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    entrypoint: ["/bin/sh", "/start.sh"]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/realip.conf:/etc/nginx/realip.conf:ro
+      - ./nginx/start.sh:/start.sh:ro
+      - denyfile:/etc/nginx/abgard:ro
+    secrets: [abgard_token_nginx]
+    ports:
+      - "127.0.0.1:8080:80"
+    networks:
+      edge: { ipv4_address: 172.30.0.10 }
+    # Starts without waiting for abgard on purpose: it must fail open.
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  backend:
+    internal: true
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  pgdata:
+  denyfile:
+
+secrets:
+  pg_owner_password:       { file: ./secrets/pg_owner_password }
+  pg_app_password:         { file: ./secrets/pg_app_password }
+  redis_password:          { file: ./secrets/redis_password }
+  abgard_redis_password:   { file: ./secrets/redis_password }
+  abgard_pepper:           { file: ./secrets/pepper }
+  abgard_pg_dsn:           { file: ./secrets/pg_dsn }
+  abgard_pg_migrate_dsn:   { file: ./secrets/pg_migrate_dsn }
+  abgard_source_shop:      { file: ./secrets/source_shop }
+  abgard_token_nginx:      { file: ./secrets/token_nginx }
+  abgard_token_app:        { file: ./secrets/token_app }
+  abgard_token_ops:        { file: ./secrets/token_ops }
+  abgard_token_prometheus: { file: ./secrets/token_prometheus }

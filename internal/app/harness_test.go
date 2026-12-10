@@ -73,7 +73,7 @@ const baseConfig = `{
     "escalation_factor": 2, "offence_window": "24h", "max_ttl": "24h"
   },
   "enforcement": {"enabled": true},
-  "responders": {"check": {"enforce": true}}
+  "responders": {"check": {"enforce": true}, "auth_request": {"enforce": true}}
 }`
 
 type harness struct {

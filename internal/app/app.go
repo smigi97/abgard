@@ -18,12 +18,14 @@ import (
 	"github.com/smigi97/abgard/internal/config"
 	"github.com/smigi97/abgard/internal/core"
 	"github.com/smigi97/abgard/internal/detect"
+	"github.com/smigi97/abgard/internal/enforce/denyfile"
 	"github.com/smigi97/abgard/internal/engine"
 	"github.com/smigi97/abgard/internal/httpapi"
 	"github.com/smigi97/abgard/internal/id"
 	"github.com/smigi97/abgard/internal/metrics"
 	"github.com/smigi97/abgard/internal/normalize"
 	"github.com/smigi97/abgard/internal/ratelimit"
+	"github.com/smigi97/abgard/internal/realip"
 	"github.com/smigi97/abgard/internal/store/postgres"
 	"github.com/smigi97/abgard/internal/subject"
 	"github.com/smigi97/abgard/migrations"
@@ -48,12 +50,14 @@ func NewLogger(w io.Writer, level slog.Level) *slog.Logger {
 
 // Parts are the components built from config, ready to serve or test.
 type Parts struct {
-	Config  *config.Config
-	Engine  *engine.Engine
-	API     http.Handler
-	Admin   http.Handler
-	closers []func()
-	logger  *slog.Logger
+	Config *config.Config
+	Engine *engine.Engine
+	API    http.Handler
+	Admin  http.Handler
+	// Enforcers run on their own interval in Serve.
+	Enforcers []enforcerLoop
+	closers   []func()
+	logger    *slog.Logger
 }
 
 // Close releases connections.
@@ -224,15 +228,56 @@ func Build(ctx context.Context, cfg *config.Config, deps *Deps, logger *slog.Log
 		return nil, err
 	}
 	p.Engine = eng
+	trusted, err := cfg.TrustedPrefixes()
+	if err != nil {
+		return nil, err
+	}
 	p.API = httpapi.NewAPI(httpapi.APIOptions{
 		Engine: eng, Verifier: verifier, Tokens: tokens, Hasher: hasher, Sources: sources,
 		MaxBodyBytes: cfg.Ingest.MaxBodyBytes, CheckEnforce: cfg.Responders.Check.Enforce, Clock: clk, Logger: logger,
+		AuthEnforce: cfg.Responders.AuthRequest.Enforce, AuthIPHeader: cfg.Responders.AuthRequest.ClientIPHeader,
+		Resolver: realip.New(trusted),
 	})
+	if df := cfg.Enforcers.DenyFile; df.Enabled {
+		e, err := denyfile.New(denyfile.Options{Path: df.Path, Enforce: df.Enforce, MaxEntries: df.MaxEntries})
+		if err != nil {
+			return nil, err
+		}
+		p.Enforcers = append(p.Enforcers, enforcerLoop{e, df.Interval.D()})
+	}
 	p.Admin = httpapi.NewAdmin(httpapi.AdminOptions{
 		Engine: eng, Tokens: tokens, Limiter: ratelimit.New(cfg.Admin.RatePerSec, cfg.Admin.Burst, 1024, nil),
 		Clock: clk, Logger: logger,
 	})
 	return p, nil
+}
+
+type enforcerLoop struct {
+	e        core.Enforcer
+	interval time.Duration
+}
+
+// SyncEnforcers pushes the current active decisions to every enforcer once.
+func (p *Parts) SyncEnforcers(ctx context.Context) {
+	if len(p.Enforcers) == 0 {
+		return
+	}
+	ds, err := p.Engine.ActiveDecisions(ctx, 1_000_000)
+	if err != nil {
+		p.logger.Warn("enforcer sync skipped: store unavailable; keeping the last written state", "err", err)
+		return
+	}
+	for _, l := range p.Enforcers {
+		changed, n, err := l.e.Sync(ctx, ds, p.Engine.Now(), p.Engine.KillSwitch())
+		if err != nil {
+			p.Engine.Metrics().Inc("abgard_enforcer_errors_total", "enforcer", l.e.Name())
+			p.logger.Error("enforcer sync failed", "enforcer", l.e.Name(), "err", err)
+			continue
+		}
+		if changed {
+			p.logger.Info("enforcer updated", "enforcer", l.e.Name(), "entries", n)
+		}
+	}
 }
 
 func strictJSON(b []byte, v any) error {
@@ -243,7 +288,11 @@ func strictJSON(b []byte, v any) error {
 
 // Migrate applies the embedded migrations.
 func Migrate(ctx context.Context, cfg *config.Config) ([]string, error) {
-	dsn, err := cfg.Postgres.DSN.Load()
+	ref := cfg.Postgres.MigrateDSN
+	if ref == (config.SecretRef{}) {
+		ref = cfg.Postgres.DSN
+	}
+	dsn, err := ref.Load()
 	if err != nil {
 		return nil, err
 	}
@@ -282,6 +331,16 @@ func (p *Parts) Serve(ctx context.Context) error {
 			log.Warn("maintenance failed", "err", err)
 		}
 	})
+	if len(p.Enforcers) > 0 {
+		p.SyncEnforcers(ctx)
+		every := p.Enforcers[0].interval
+		for _, l := range p.Enforcers[1:] {
+			if l.interval < every {
+				every = l.interval
+			}
+		}
+		go loop(ctx, every, func() { p.SyncEnforcers(ctx) })
+	}
 	servers := []*http.Server{
 		newServer(p.Config.Listen.API, p.API, 5*time.Second),
 		newServer(p.Config.Listen.Admin, p.Admin, 30*time.Second),

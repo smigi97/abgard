@@ -32,6 +32,7 @@ Server:
   abgard serve   -config FILE      run the API and admin listeners
   abgard migrate -config FILE      apply database migrations
   abgard config  -config FILE      validate a config file
+  abgard healthcheck [-url URL]    exit 0 if /healthz answers (for container health checks)
 
 Admin CLI (talks to the admin API; set ABGARD_ADMIN_URL and
 ABGARD_ADMIN_TOKEN or ABGARD_ADMIN_TOKEN_FILE):
@@ -68,6 +69,8 @@ func main() {
 		err = allowlist(os.Args[2:])
 	case "killswitch":
 		err = killswitch(os.Args[2:])
+	case "healthcheck":
+		err = healthcheck(os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	case "-h", "--help", "help":
@@ -124,6 +127,24 @@ func migrate(args []string) error {
 		fmt.Println("schema is up to date")
 	}
 	return err
+}
+
+func healthcheck(args []string) error {
+	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	u := fs.String("url", "http://127.0.0.1:8081/healthz", "health endpoint")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c := &http.Client{Timeout: 2 * time.Second}
+	resp, err := c.Get(*u)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("health check: %s", resp.Status)
+	}
+	return nil
 }
 
 func checkConfig(args []string) error {

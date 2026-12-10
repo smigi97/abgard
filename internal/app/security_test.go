@@ -323,11 +323,11 @@ func TestKillSwitch(t *testing.T) {
 
 // Dry-run is the default: without enforcement.enabled nothing is enforced.
 func TestDryRunByDefault(t *testing.T) {
-	cfg, err := config.Parse([]byte(strings.Replace(strings.Replace(baseConfig, `"enforcement": {"enabled": true},`, ``, 1), `"responders": {"check": {"enforce": true}}`, `"responders": {}`, 1)))
+	cfg, err := config.Parse([]byte(strings.Replace(strings.Replace(baseConfig, `"enforcement": {"enabled": true},`, ``, 1), `"responders": {"check": {"enforce": true}, "auth_request": {"enforce": true}}`, `"responders": {}`, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Enforcement.Enabled || cfg.Responders.Check.Enforce {
+	if cfg.Enforcement.Enabled || cfg.Responders.Check.Enforce || cfg.Responders.AuthRequest.Enforce || cfg.Enforcers.DenyFile.Enforce {
 		t.Fatal("enforcement must default to off")
 	}
 	h := newHarness(t, func(c *config.Config) { c.Enforcement.Enabled = false })

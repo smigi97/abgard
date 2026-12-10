@@ -1,0 +1,9 @@
+.git
+.github
+docs
+deploy
+sdk
+test
+**/*_test.go
+*.md
+secrets

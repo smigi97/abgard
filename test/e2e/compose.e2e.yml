@@ -1,0 +1,16 @@
+# Test-only overrides for the example stack: enforcement on, abgard's API
+# published on localhost for signed ingest, and nginx trusting
+# X-Forwarded-For from the Docker gateway so tests can choose a client IP.
+# Never use this file in a deployment.
+services:
+  abgard:
+    volumes:
+      - ../../test/e2e/config.e2e.json:/etc/abgard/config.json:ro
+    ports:
+      - "127.0.0.1:18081:8081"
+  migrate:
+    volumes:
+      - ../../test/e2e/config.e2e.json:/etc/abgard/config.json:ro
+  nginx:
+    volumes:
+      - ../../test/e2e/realip.e2e.conf:/etc/nginx/realip.conf:ro

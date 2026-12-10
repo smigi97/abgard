@@ -1,0 +1,224 @@
+{
+  "listen": {
+    "api": "0.0.0.0:8081",
+    "admin": "127.0.0.1:8082"
+  },
+  "trusted_proxies": [
+    "172.30.0.10/32"
+  ],
+  "postgres": {
+    "dsn": {
+      "file": "/run/secrets/abgard_pg_dsn"
+    },
+    "migrate_dsn": {
+      "file": "/run/secrets/abgard_pg_migrate_dsn"
+    },
+    "max_conns": 10
+  },
+  "redis": {
+    "addr": "redis:6379",
+    "username": "abgard",
+    "password": {
+      "file": "/run/secrets/abgard_redis_password"
+    },
+    "prefix": "ag:",
+    "timeout": "25ms"
+  },
+  "pepper": {
+    "file": "/run/secrets/abgard_pepper"
+  },
+  "subject_kinds": {
+    "ip": {
+      "type": "ip"
+    },
+    "account": {},
+    "device": {},
+    "wallet": {
+      "case_fold": true
+    },
+    "email": {
+      "case_fold": true
+    }
+  },
+  "event_kinds": {
+    "claim.rejected": {
+      "weight": 4
+    },
+    "claim.unverified": {
+      "weight": 1
+    },
+    "auth.failed": {
+      "weight": 1
+    },
+    "payment.verified": {
+      "weight": 0,
+      "allowlist_ttl": "720h"
+    }
+  },
+  "sources": [
+    {
+      "name": "shop",
+      "key_id": "shop-1",
+      "secret": {
+        "file": "/run/secrets/abgard_source_shop"
+      },
+      "attests": [
+        "ip",
+        "account"
+      ],
+      "rate_per_sec": 50,
+      "burst": 200
+    }
+  ],
+  "tokens": [
+    {
+      "name": "nginx",
+      "secret": {
+        "file": "/run/secrets/abgard_token_nginx"
+      },
+      "scopes": [
+        "check"
+      ]
+    },
+    {
+      "name": "app",
+      "secret": {
+        "file": "/run/secrets/abgard_token_app"
+      },
+      "scopes": [
+        "check"
+      ]
+    },
+    {
+      "name": "ops",
+      "secret": {
+        "file": "/run/secrets/abgard_token_ops"
+      },
+      "scopes": [
+        "admin:read",
+        "admin:write"
+      ]
+    },
+    {
+      "name": "prometheus",
+      "secret": {
+        "file": "/run/secrets/abgard_token_prometheus"
+      },
+      "scopes": [
+        "admin:read"
+      ]
+    }
+  ],
+  "detectors": [
+    {
+      "name": "rejected-claims",
+      "type": "threshold",
+      "config": {
+        "kinds": [
+          "claim.rejected"
+        ],
+        "window": "10m",
+        "count": 1,
+        "subject_kinds": [
+          "ip",
+          "account",
+          "wallet"
+        ]
+      }
+    },
+    {
+      "name": "claim-velocity",
+      "type": "velocity",
+      "config": {
+        "kinds": [
+          "claim.unverified",
+          "claim.rejected"
+        ],
+        "window": "1m",
+        "limit": 10,
+        "weight": 5,
+        "subject_kinds": [
+          "ip",
+          "account"
+        ]
+      }
+    },
+    {
+      "name": "fabricated-values",
+      "type": "pattern",
+      "config": {
+        "fields": [
+          "tx_hash"
+        ],
+        "subject_kinds": [
+          "wallet"
+        ],
+        "weight": 3,
+        "regex": [
+          "(?i)deadbeef"
+        ],
+        "in_set": [
+          "0x000000000000000000000000000000000000dEaD"
+        ],
+        "repeat_frac": 0.6
+      }
+    }
+  ],
+  "policy": {
+    "half_life": "30m",
+    "ladder": [
+      {
+        "action": "watch",
+        "score": 5,
+        "ttl": "10m"
+      },
+      {
+        "action": "throttle",
+        "score": 10,
+        "ttl": "15m"
+      },
+      {
+        "action": "block",
+        "score": 20,
+        "ttl": "1h"
+      }
+    ],
+    "escalation_factor": 2,
+    "offence_window": "24h",
+    "max_ttl": "168h"
+  },
+  "enforcement": {
+    "enabled": false
+  },
+  "responders": {
+    "check": {
+      "enforce": false
+    },
+    "auth_request": {
+      "enforce": false
+    }
+  },
+  "retention": {
+    "events": "720h",
+    "decisions": "4320h"
+  },
+  "raw_subject_kinds": [
+    "ip"
+  ],
+  "auto_allowlist_kinds": [
+    "account"
+  ],
+  "admin": {
+    "rate_per_sec": 5,
+    "burst": 20
+  },
+  "enforcers": {
+    "deny_file": {
+      "enabled": true,
+      "enforce": false,
+      "path": "/var/lib/abgard/nginx/deny.conf",
+      "interval": "10s",
+      "max_entries": 50000
+    }
+  }
+}

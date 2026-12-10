@@ -15,6 +15,7 @@ import (
 	"github.com/smigi97/abgard/internal/engine"
 	"github.com/smigi97/abgard/internal/normalize"
 	"github.com/smigi97/abgard/internal/ratelimit"
+	"github.com/smigi97/abgard/internal/realip"
 	"github.com/smigi97/abgard/internal/subject"
 )
 
@@ -34,6 +35,9 @@ type APIOptions struct {
 	Sources       map[string]Source // by source name
 	MaxBodyBytes  int64
 	CheckEnforce  bool
+	AuthEnforce   bool
+	AuthIPHeader  string           // header nginx sets from $remote_addr
+	Resolver      *realip.Resolver // trusted proxies (nginx)
 	MaxCheckKinds int
 	MaxInFlight   int // concurrent checks; overflow answers allow
 	Clock         core.Clock
@@ -60,6 +64,7 @@ func NewAPI(o APIOptions) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/events", a.events)
 	mux.HandleFunc("GET /v1/check", a.check)
+	mux.HandleFunc("GET /v1/auth", a.auth)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	return secureHeaders(mux)
 }
@@ -163,6 +168,63 @@ func (a *api) check(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	ans := a.o.Engine.Check(ctx, keys, a.o.CheckEnforce)
 	writeJSON(w, http.StatusOK, toCheckResponse(ans))
+}
+
+// Response headers of the auth_request responder.
+const (
+	HeaderAction = "X-Abgard-Action" // throttle | block | challenge
+	HeaderWould  = "X-Abgard-Would"  // what dry-run would have done
+)
+
+// auth answers nginx auth_request subrequests: 204 allow, 403 deny with the
+// action in X-Abgard-Action (nginx maps throttle to 429). nginx only passes
+// 2xx, 401 and 403 through; anything else is an error that the documented
+// nginx config turns into allow (fail open).
+//
+// A caller that is not a trusted proxy or lacks the check token gets 503,
+// not 401/403: a misconfiguration must fail open and alert, not block the
+// whole site. Such a caller still learns nothing and changes nothing.
+func (a *api) auth(w http.ResponseWriter, r *http.Request) {
+	m := a.o.Engine.Metrics()
+	ip, ok := a.o.Resolver.TrustedHeaderIP(r, a.o.AuthIPHeader)
+	_, tokOK := a.o.Tokens.Authenticate(r, auth.ScopeCheck)
+	if !ok || !tokOK {
+		m.Inc("abgard_auth_misconfigured_total")
+		m.Inc("abgard_fail_open_total", "reason", "auth_request_misconfigured")
+		a.o.Logger.Error("auth_request refused: caller is not a trusted proxy, lacks the check token, or sent no client IP header")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	select {
+	case a.inflight <- struct{}{}:
+		defer func() { <-a.inflight }()
+	default:
+		m.Inc("abgard_fail_open_total", "reason", "saturated")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	n, err := subject.NormalizeIP(ip.String())
+	if err != nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	key := core.SubjectKey{Kind: "ip", Hash: a.o.Hasher.Hash("ip", n)}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	ans := a.o.Engine.Check(ctx, []core.SubjectKey{key}, a.o.AuthEnforce)
+	w.Header().Set("Cache-Control", "no-store")
+	switch ans.Action {
+	case core.ActionThrottle, core.ActionBlock:
+		w.Header().Set(HeaderAction, ans.Action.String())
+		w.WriteHeader(http.StatusForbidden)
+		return
+	case core.ActionChallenge:
+		w.Header().Set(HeaderAction, "challenge") // passed to the app, which runs the challenge
+	}
+	if ans.Would != core.ActionAllow {
+		w.Header().Set(HeaderWould, ans.Would.String())
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func toCheckResponse(ans engine.Answer) CheckResponse {

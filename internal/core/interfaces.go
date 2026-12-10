@@ -126,6 +126,14 @@ type DecisionCache interface {
 	Ping(ctx context.Context) error
 }
 
+// Enforcer pushes the full desired state of active decisions somewhere else
+// (a file, an edge list). Sync must be idempotent; killed means the global
+// kill switch is on and nothing may be enforced.
+type Enforcer interface {
+	Name() string
+	Sync(ctx context.Context, active []Decision, now time.Time, killed bool) (changed bool, entries int, err error)
+}
+
 // ReplayCache remembers nonces for the signature window.
 type ReplayCache interface {
 	// Remember returns false if the nonce was already seen.
