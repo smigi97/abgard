@@ -2,7 +2,7 @@
     "name": "smigi97/abgard-laravel",
     "description": "Laravel client for abgard: report abuse events and check requests, failing open.",
     "type": "library",
-    "license": "proprietary",
+    "license": "Apache-2.0",
     "keywords": ["laravel", "security", "abuse", "rate-limiting", "fraud"],
     "require": {
         "php": "^8.2",

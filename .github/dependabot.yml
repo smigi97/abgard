@@ -1,0 +1,20 @@
+# Dependabot proposes updates; every new or updated dependency is still
+# reviewed by a person before merge (see CONTRIBUTING.md).
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker-compose
+    directory: /deploy/compose
+    schedule: { interval: weekly }
+  - package-ecosystem: composer
+    directory: /sdk/laravel
+    schedule: { interval: weekly }

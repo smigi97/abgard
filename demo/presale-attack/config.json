@@ -1,0 +1,59 @@
+{
+  "redis": { "addr": "unused:6379" },
+  "pepper": { "env": "UNUSED_IN_REPLAY" },
+  "subject_kinds": {
+    "ip": { "type": "ip" },
+    "account": {},
+    "wallet": { "case_fold": true }
+  },
+  "event_kinds": {
+    "claim.rejected": { "weight": 4 },
+    "payment.band_edge": { "weight": 2 },
+    "payment.verified": { "weight": 0, "allowlist_ttl": "720h" }
+  },
+  "sources": [
+    {
+      "name": "presale",
+      "key_id": "presale-1",
+      "secret": { "env": "UNUSED_IN_REPLAY" },
+      "attests": ["ip", "account"],
+      "rate_per_sec": 100,
+      "burst": 1000
+    }
+  ],
+  "detectors": [
+    {
+      "name": "rejected-claims",
+      "type": "threshold",
+      "config": { "kinds": ["claim.rejected", "payment.band_edge"], "window": "10m", "count": 1 }
+    },
+    {
+      "name": "claim-velocity",
+      "type": "velocity",
+      "config": { "kinds": ["claim.rejected"], "window": "5m", "limit": 5, "weight": 5, "subject_kinds": ["ip", "account"] }
+    },
+    {
+      "name": "fabricated-values",
+      "type": "pattern",
+      "config": {
+        "fields": ["tx_hash"],
+        "subject_kinds": ["wallet"],
+        "weight": 3,
+        "regex": ["(?i)deadbeef", "(?i)dead$"],
+        "repeat_frac": 0.6
+      }
+    }
+  ],
+  "policy": {
+    "half_life": "30m",
+    "ladder": [
+      { "action": "watch", "score": 5, "ttl": "10m" },
+      { "action": "throttle", "score": 10, "ttl": "15m" },
+      { "action": "block", "score": 20, "ttl": "1h" }
+    ],
+    "escalation_factor": 2,
+    "offence_window": "24h",
+    "max_ttl": "24h"
+  },
+  "enforcement": { "enabled": true }
+}

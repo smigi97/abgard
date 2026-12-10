@@ -1,0 +1,122 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: CI only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOFLAGS: -mod=readonly
+  GOTOOLCHAIN: local
+  STATICCHECK: honnef.co/go/tools/cmd/staticcheck@v0.8.2 # 2026.2.2
+  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.10.0
+
+jobs:
+  go:
+    name: go ${{ matrix.go }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.26.x", "1.27.x"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: go mod verify
+        run: go mod verify
+      - name: vet
+        run: go vet -tags 'integration e2e' ./...
+      - name: staticcheck
+        run: go run "$STATICCHECK" ./... && go run "$STATICCHECK" -tags 'integration e2e' ./...
+      - name: govulncheck
+        run: go run "$GOVULNCHECK" ./...
+      - name: test
+        run: go test -race -count=1 ./...
+      - name: fuzz (short)
+        run: |
+          go test ./internal/normalize/ -run '^$' -fuzz FuzzNormalize -fuzztime 30s
+          go test ./internal/normalize/ -run '^$' -fuzz FuzzCheckShape -fuzztime 15s
+
+  integration:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+        env:
+          POSTGRES_USER: abgard
+          POSTGRES_PASSWORD: abgard-test
+          POSTGRES_DB: abgard_test
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U abgard -d abgard_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+        ports: ["56379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+      - name: integration tests (real Postgres and Redis)
+        env:
+          ABGARD_TEST_PG_DSN: postgres://abgard:abgard-test@127.0.0.1:55432/abgard_test?sslmode=disable
+          ABGARD_TEST_REDIS_ADDR: 127.0.0.1:56379
+        run: go test -count=1 -tags integration ./...
+
+  e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+      - name: start the stack (nginx, abgard, Postgres, Redis)
+        run: |
+          sh deploy/compose/gen-secrets.sh
+          docker compose -f deploy/compose/compose.yml -f test/e2e/compose.e2e.yml up -d --build --wait
+      - name: end-to-end tests against real nginx
+        run: go test -tags e2e -count=1 -v ./test/e2e/
+      - name: logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose/compose.yml -f test/e2e/compose.e2e.yml logs --no-color
+      - name: stop
+        if: always()
+        run: docker compose -f deploy/compose/compose.yml -f test/e2e/compose.e2e.yml down -v
+
+  sdk-laravel:
+    runs-on: ubuntu-24.04
+    env:
+      COMPOSER_IMAGE: composer:2@sha256:faffbcaa22e8687143d4d26d474105f78a9ab13cd2835e3292b52d2768d75e50
+      PHP_IMAGE: php:8.4-cli-alpine@sha256:27dfa2ee8fca616cd19da27b5e14393f0345e531a258d19182fbb0534b17353f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install (no plugins, no scripts)
+        run: docker run --rm -v "$PWD/sdk/laravel:/app" -w /app "$COMPOSER_IMAGE" composer install --no-plugins --no-scripts --no-interaction --no-progress
+      - name: composer audit
+        run: docker run --rm -v "$PWD/sdk/laravel:/app" -w /app "$COMPOSER_IMAGE" composer audit --no-plugins
+      - name: phpunit
+        run: docker run --rm -v "$PWD/sdk/laravel:/app" -w /app "$PHP_IMAGE" vendor/bin/phpunit
