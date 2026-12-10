@@ -1,0 +1,8 @@
+{{template "head" .}}
+<section class="card narrow"><h1>abgard</h1>
+<form method="post" action="/ui/login">
+<label>Admin token <input type="password" name="token" autocomplete="off" required></label>
+<button>Log in</button></form>
+{{if .Error}}<p class="err">That token was not accepted.</p>{{end}}
+<p class="muted">Use a token with the admin:read scope (admin:write for actions).</p></section>
+{{template "foot" .}}

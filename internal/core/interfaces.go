@@ -87,6 +87,38 @@ type Settings interface {
 	SetBool(ctx context.Context, key string, v bool, at time.Time) error
 }
 
+// IncidentMatch says how to find the open incident a decision belongs to.
+type IncidentMatch struct {
+	Subjects    []SubjectKey
+	Source      string
+	Kinds       []string
+	GroupByKind bool      // also match the same source and an overlapping kind
+	ActiveSince time.Time // incident must have had activity since then
+}
+
+// IncidentAttach describes what a decision adds to an incident.
+type IncidentAttach struct {
+	Decision    Decision
+	EventIDs    []string
+	Kinds       []string
+	Subjects    []IncidentSubject
+	At          time.Time
+	MaxSubjects int
+}
+
+// IncidentStore keeps incidents.
+type IncidentStore interface {
+	FindOpenIncident(ctx context.Context, m IncidentMatch) (*Incident, error)
+	CreateIncident(ctx context.Context, inc Incident) error
+	// AttachToIncident links the decision and returns the incident before and after.
+	AttachToIncident(ctx context.Context, id string, a IncidentAttach) (before, after Incident, err error)
+	CloseQuietIncidents(ctx context.Context, quietSince, now time.Time) ([]Incident, error)
+	ListIncidents(ctx context.Context, status string, limit int) ([]Incident, error)
+	GetIncident(ctx context.Context, id string, maxSubjects int) (Incident, error)
+	TopSubjects(ctx context.Context, since time.Time, limit int) ([]SubjectCount, error)
+	PurgeIncidents(ctx context.Context, before time.Time) (int64, error)
+}
+
 // Store groups the durable stores (one Postgres adapter implements all).
 type Store interface {
 	EventStore
@@ -94,7 +126,14 @@ type Store interface {
 	AllowlistStore
 	AuditLog
 	Settings
+	IncidentStore
 	Ping(ctx context.Context) error
+}
+
+// Notifier delivers alerts (webhook, later others).
+type Notifier interface {
+	Name() string
+	Notify(ctx context.Context, n Notification) error
 }
 
 // CachedDecision is the compact form kept in the hot cache.

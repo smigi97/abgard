@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/smigi97/abgard/internal/auth"
 	"github.com/smigi97/abgard/internal/clock"
 	"github.com/smigi97/abgard/internal/config"
+	"github.com/smigi97/abgard/internal/core"
 	"github.com/smigi97/abgard/internal/memstore"
 )
 
@@ -83,6 +85,7 @@ type harness struct {
 	cache  *memstore.Cache
 	clock  *clock.Fake
 	logs   *bytes.Buffer
+	alerts *alertLog
 	nonce  atomic.Int64
 	source string
 }
@@ -107,11 +110,12 @@ func newHarness(t *testing.T, mutate func(*config.Config)) *harness {
 	clk := clock.NewFake(time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC))
 	st, ca := memstore.NewStore(), memstore.NewCache(clk)
 	logs := &bytes.Buffer{}
-	p, err := Build(context.Background(), cfg, &Deps{Store: st, Cache: ca, Clock: clk}, NewLogger(logs, slog.LevelDebug))
+	al := &alertLog{}
+	p, err := Build(context.Background(), cfg, &Deps{Store: st, Cache: ca, Clock: clk, Alert: al.add}, NewLogger(logs, slog.LevelDebug))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, parts: p, store: st, cache: ca, clock: clk, logs: logs, source: "shop-1"}
+	return &harness{t: t, parts: p, store: st, cache: ca, clock: clk, logs: logs, alerts: al, source: "shop-1"}
 }
 
 func (h *harness) nextNonce() string {
@@ -187,4 +191,21 @@ func (h *harness) check(query string) (int, checkResp) {
 	var c checkResp
 	_ = json.Unmarshal(w.Body.Bytes(), &c)
 	return w.Code, c
+}
+
+type alertLog struct {
+	mu  sync.Mutex
+	got []core.Notification
+}
+
+func (a *alertLog) add(n core.Notification) { a.mu.Lock(); a.got = append(a.got, n); a.mu.Unlock() }
+
+func (a *alertLog) types() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	for _, n := range a.got {
+		out = append(out, n.Type)
+	}
+	return out
 }

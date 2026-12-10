@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/smigi97/abgard/internal/clock"
 	"github.com/smigi97/abgard/internal/config"
 	"github.com/smigi97/abgard/internal/core"
+	"github.com/smigi97/abgard/internal/dashboard"
 	"github.com/smigi97/abgard/internal/detect"
 	"github.com/smigi97/abgard/internal/enforce/denyfile"
 	"github.com/smigi97/abgard/internal/engine"
@@ -24,6 +26,7 @@ import (
 	"github.com/smigi97/abgard/internal/id"
 	"github.com/smigi97/abgard/internal/metrics"
 	"github.com/smigi97/abgard/internal/normalize"
+	"github.com/smigi97/abgard/internal/notify"
 	"github.com/smigi97/abgard/internal/ratelimit"
 	"github.com/smigi97/abgard/internal/realip"
 	"github.com/smigi97/abgard/internal/store/postgres"
@@ -55,9 +58,11 @@ type Parts struct {
 	API    http.Handler
 	Admin  http.Handler
 	// Enforcers run on their own interval in Serve.
-	Enforcers []enforcerLoop
-	closers   []func()
-	logger    *slog.Logger
+	Enforcers  []enforcerLoop
+	Dispatcher *notify.Dispatcher
+	Dashboard  *dashboard.Dashboard
+	closers    []func()
+	logger     *slog.Logger
 }
 
 // Close releases connections.
@@ -77,6 +82,8 @@ type Deps struct {
 		core.ReplayCache
 	}
 	Clock core.Clock
+	// Alert, if set, receives notifications instead of the dispatcher (tests).
+	Alert func(core.Notification)
 }
 
 // Build creates all components. If deps is nil, Postgres and Redis are opened
@@ -201,7 +208,25 @@ func Build(ctx context.Context, cfg *config.Config, deps *Deps, logger *slog.Log
 		return out
 	}
 	reg := metrics.New()
+	var notifiers []core.Notifier
+	if wh := cfg.Notifiers.Webhook; wh.Enabled {
+		u, err := wh.URL.Load()
+		if err != nil {
+			return nil, fmt.Errorf("webhook url: %w", err)
+		}
+		w, err := notify.NewWebhook(string(u), wh.Format, wh.DashboardURL, wh.AllowHTTP)
+		if err != nil {
+			return nil, err
+		}
+		notifiers = append(notifiers, w)
+	}
+	p.Dispatcher = notify.NewDispatcher(notifiers, cfg.Notifiers.MaxPerMinute, 30*time.Minute, logger, reg, nil)
 	eng, err := engine.New(engine.Options{
+		Incidents: engine.IncidentOptions{
+			Enabled: !cfg.Incidents.Disabled, QuietPeriod: cfg.Incidents.QuietPeriod.D(),
+			GroupByKind: *cfg.Incidents.GroupByKind, MaxSubjects: cfg.Incidents.MaxSubjects,
+		},
+		Alert: alertFunc(deps, p.Dispatcher),
 		Clock: clk, Normalizer: norm, Detectors: detectors, Store: store, Cache: cache, Counters: cache, Scores: cache,
 		Hasher: hasher, Policy: pol, AllowlistTTL: allowTTL, AutoAllowKinds: toKinds(cfg.AutoAllowlistKinds),
 		RawKinds: toKinds(cfg.RawSubjectKinds), Enforce: cfg.Enforcement.Enabled, Logger: logger, Metrics: reg,
@@ -245,9 +270,27 @@ func Build(ctx context.Context, cfg *config.Config, deps *Deps, logger *slog.Log
 		}
 		p.Enforcers = append(p.Enforcers, enforcerLoop{e, df.Interval.D()})
 	}
+	adminLimiter := ratelimit.New(cfg.Admin.RatePerSec, cfg.Admin.Burst, 1024, nil)
+	var ui http.Handler
+	if !cfg.Dashboard.Disabled {
+		var kinds []string
+		for k := range cfg.SubjectKinds {
+			kinds = append(kinds, k)
+		}
+		sort.Strings(kinds)
+		d, err := dashboard.New(dashboard.Options{
+			Engine: eng, Tokens: tokens, Limiter: adminLimiter, Clock: clk, Logger: logger,
+			SecureCookie: !cfg.Dashboard.InsecureCookie, SessionTTL: cfg.Dashboard.SessionTTL.D(),
+			IdleTimeout: cfg.Dashboard.IdleTimeout.D(), SubjectKinds: kinds,
+		})
+		if err != nil {
+			return nil, err
+		}
+		p.Dashboard = d
+		ui = d.Handler()
+	}
 	p.Admin = httpapi.NewAdmin(httpapi.AdminOptions{
-		Engine: eng, Tokens: tokens, Limiter: ratelimit.New(cfg.Admin.RatePerSec, cfg.Admin.Burst, 1024, nil),
-		Clock: clk, Logger: logger,
+		Engine: eng, Tokens: tokens, Limiter: adminLimiter, Clock: clk, Logger: logger, UI: ui,
 	})
 	return p, nil
 }
@@ -331,6 +374,16 @@ func (p *Parts) Serve(ctx context.Context) error {
 			log.Warn("maintenance failed", "err", err)
 		}
 	})
+	go p.Dispatcher.Run(ctx)
+	go loop(ctx, time.Minute, func() {
+		if _, err := p.Engine.CloseQuietIncidents(ctx); err != nil {
+			log.Warn("closing quiet incidents failed", "err", err)
+		}
+	})
+	if *p.Config.Notifiers.DependencyDown {
+		w := &DependencyWatcher{Engine: p.Engine}
+		go loop(ctx, 10*time.Second, func() { w.Check(ctx) })
+	}
 	if len(p.Enforcers) > 0 {
 		p.SyncEnforcers(ctx)
 		every := p.Enforcers[0].interval
@@ -390,4 +443,11 @@ func loop(ctx context.Context, every time.Duration, fn func()) {
 			fn()
 		}
 	}
+}
+
+func alertFunc(deps *Deps, d *notify.Dispatcher) func(core.Notification) {
+	if deps != nil && deps.Alert != nil {
+		return deps.Alert
+	}
+	return d.Send
 }

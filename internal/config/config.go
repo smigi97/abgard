@@ -90,6 +90,41 @@ type Config struct {
 	AutoAllowlistKinds []string               `json:"auto_allowlist_kinds"`
 	Admin              Admin                  `json:"admin"`
 	Enforcers          Enforcers              `json:"enforcers"`
+	Incidents          Incidents              `json:"incidents"`
+	Notifiers          Notifiers              `json:"notifiers"`
+	Dashboard          Dashboard              `json:"dashboard"`
+}
+
+// Incidents configure grouping of related decisions.
+type Incidents struct {
+	Disabled    bool     `json:"disabled"`
+	QuietPeriod Duration `json:"quiet_period"`
+	GroupByKind *bool    `json:"group_by_kind"` // default true
+	MaxSubjects int      `json:"max_subjects"`
+}
+
+// Notifiers configure operator alerts.
+type Notifiers struct {
+	Webhook        Webhook `json:"webhook"`
+	MaxPerMinute   int     `json:"max_per_minute"`
+	DependencyDown *bool   `json:"dependency_alerts"` // default true
+}
+
+// Webhook posts alerts to a Slack-compatible or generic JSON endpoint.
+type Webhook struct {
+	Enabled      bool      `json:"enabled"`
+	URL          SecretRef `json:"url"` // the URL usually embeds a token, so it is a secret
+	Format       string    `json:"format"`
+	AllowHTTP    bool      `json:"allow_http"`
+	DashboardURL string    `json:"dashboard_url"`
+}
+
+// Dashboard configures the server-rendered UI on the admin listener.
+type Dashboard struct {
+	Disabled       bool     `json:"disabled"`
+	InsecureCookie bool     `json:"insecure_cookie"` // only for plain-HTTP loopback access
+	SessionTTL     Duration `json:"session_ttl"`
+	IdleTimeout    Duration `json:"idle_timeout"`
 }
 
 // Enforcers configure push-style enforcement.
@@ -324,6 +359,29 @@ func (c *Config) applyDefaults() {
 	if c.Enforcers.DenyFile.MaxEntries == 0 {
 		c.Enforcers.DenyFile.MaxEntries = 50000
 	}
+	if c.Incidents.QuietPeriod == 0 {
+		c.Incidents.QuietPeriod = Duration(30 * time.Minute)
+	}
+	if c.Incidents.GroupByKind == nil {
+		t := true
+		c.Incidents.GroupByKind = &t
+	}
+	if c.Incidents.MaxSubjects == 0 {
+		c.Incidents.MaxSubjects = 1000
+	}
+	if c.Notifiers.MaxPerMinute == 0 {
+		c.Notifiers.MaxPerMinute = 10
+	}
+	if c.Notifiers.DependencyDown == nil {
+		t := true
+		c.Notifiers.DependencyDown = &t
+	}
+	if c.Dashboard.SessionTTL == 0 {
+		c.Dashboard.SessionTTL = Duration(8 * time.Hour)
+	}
+	if c.Dashboard.IdleTimeout == 0 {
+		c.Dashboard.IdleTimeout = Duration(30 * time.Minute)
+	}
 	if c.Admin.RatePerSec == 0 {
 		c.Admin.RatePerSec = 5
 	}
@@ -465,6 +523,21 @@ func (c *Config) Validate() error {
 		if df.MaxEntries < 1 || df.MaxEntries > 1000000 {
 			add("enforcers.deny_file.max_entries must be 1..1000000")
 		}
+	}
+	if q := c.Incidents.QuietPeriod.D(); q < time.Minute || q > 24*time.Hour {
+		add("incidents.quiet_period must be 1m..24h")
+	}
+	if c.Incidents.MaxSubjects < 1 || c.Incidents.MaxSubjects > 100000 {
+		add("incidents.max_subjects must be 1..100000")
+	}
+	if c.Notifiers.MaxPerMinute < 1 || c.Notifiers.MaxPerMinute > 600 {
+		add("notifiers.max_per_minute must be 1..600")
+	}
+	if c.Notifiers.Webhook.Enabled && c.Notifiers.Webhook.URL == (SecretRef{}) {
+		add("notifiers.webhook.url is required when the webhook is enabled")
+	}
+	if d := c.Dashboard; d.SessionTTL.D() < time.Minute || d.SessionTTL.D() > 24*time.Hour || d.IdleTimeout.D() < time.Minute || d.IdleTimeout > d.SessionTTL {
+		add("dashboard.session_ttl must be 1m..24h and idle_timeout 1m..session_ttl")
 	}
 	if len(c.TrustedProxies) == 0 && c.Responders.AuthRequest.Enforce {
 		add("responders.auth_request needs trusted_proxies: the nginx address must be trusted")

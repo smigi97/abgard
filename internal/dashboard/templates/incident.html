@@ -1,0 +1,11 @@
+{{template "head" .}}
+<h1>{{.I.Title}}</h1>
+<p><strong>{{.I.Status}}</strong> · opened {{ts .I.OpenedAt}} · last activity {{ts .I.LastActivityAt}}{{if .I.ClosedAt}} · closed {{ts .I.ClosedAt}}{{end}}</p>
+<p>{{.I.DecisionCount}} decisions · {{.I.EventCount}} events · {{.I.SubjectCount}} subjects · strongest <span class="a-{{.I.MaxAction}}">{{.I.MaxAction}}</span> · kinds: {{range .I.Kinds}}<code>{{.}}</code> {{end}}</p>
+<h2>Timeline</h2>
+{{template "decision-rows" (dict . .I.Decisions)}}
+<h2>Subjects</h2>
+<table><thead><tr><th>Subject</th><th>Provenance</th><th>First seen</th></tr></thead><tbody>
+{{range .I.Subjects}}<tr><td><code>{{short .Key}}</code></td><td>{{.Provenance}}</td><td>{{ts .FirstSeen}}</td></tr>{{end}}</tbody></table>
+<p class="muted">Subjects are shown as hash prefixes. Use Explain with a raw value to see its history.</p>
+{{template "foot" .}}

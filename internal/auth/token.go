@@ -58,6 +58,25 @@ func NewTokenSet(names []string, secrets [][]byte, scopes [][]string) (*TokenSet
 	return ts, nil
 }
 
+// Lookup authenticates a raw token (for the dashboard login form) and
+// returns its name and scopes.
+func (t *TokenSet) Lookup(raw string) (string, []string, bool) {
+	if len(raw) < MinSecretLen || len(raw) > 1024 {
+		return "", nil, false
+	}
+	d := sha256.Sum256([]byte(raw))
+	var match *Token
+	for i := range t.tokens {
+		if subtle.ConstantTimeCompare(d[:], t.tokens[i].digest[:]) == 1 {
+			match = &t.tokens[i]
+		}
+	}
+	if match == nil {
+		return "", nil, false
+	}
+	return match.Name, append([]string(nil), match.Scopes...), true
+}
+
 // Authenticate returns the token name if the request carries a bearer token
 // that has scope.
 func (t *TokenSet) Authenticate(r *http.Request, scope string) (string, bool) {

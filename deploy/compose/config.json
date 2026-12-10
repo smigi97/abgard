@@ -220,5 +220,26 @@
       "interval": "10s",
       "max_entries": 50000
     }
+  },
+  "incidents": {
+    "quiet_period": "30m",
+    "group_by_kind": true,
+    "max_subjects": 1000
+  },
+  "notifiers": {
+    "max_per_minute": 10,
+    "dependency_alerts": true,
+    "webhook": {
+      "enabled": false,
+      "url": {
+        "file": "/run/secrets/abgard_webhook_url"
+      },
+      "format": "slack",
+      "dashboard_url": ""
+    }
+  },
+  "dashboard": {
+    "session_ttl": "8h",
+    "idle_timeout": "30m"
   }
 }

@@ -1,0 +1,17 @@
+{{template "head" .}}
+<h1>Overview</h1>
+{{if .KillSwitch}}<p class="err">Kill switch is ON: nothing is enforced.</p>{{end}}
+<section class="grid">
+<div class="card"><h2>Active decisions</h2><p class="big">{{.Active}}</p>
+<ul>{{range $k, $v := .Counts}}<li>{{$k}}: {{$v}}</li>{{end}}</ul></div>
+<div class="card"><h2>Open incidents</h2>
+<ul>{{range .Incidents}}<li><a href="/ui/incidents/{{.ID}}">{{.Title}}</a> <span class="a-{{.MaxAction}}">{{.MaxAction}}</span> <span class="muted">{{.DecisionCount}} decisions, since {{ts .OpenedAt}}</span></li>{{else}}<li class="muted">None.</li>{{end}}</ul></div>
+<div class="card"><h2>Top subjects, 24 h</h2>
+<table><tbody>{{range .Top}}<tr><td><code>{{short .Key}}</code></td><td><span class="a-{{.MaxAction}}">{{.MaxAction}}</span></td><td>{{.Decisions}} decisions</td></tr>{{else}}<tr><td class="muted">None.</td></tr>{{end}}</tbody></table></div>
+</section>
+{{if .CanWrite}}<section class="card"><h2>Allowlist a subject</h2>
+<form method="post" action="/ui/allowlist" class="row"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<select name="kind">{{range .Kinds}}<option>{{.}}</option>{{end}}</select>
+<input name="value" placeholder="value" required autocomplete="off"><input name="reason" placeholder="reason" required maxlength="500">
+<input name="ttl_hours" type="number" min="1" max="8760" placeholder="hours (empty = no expiry)"><button>Allowlist</button></form></section>{{end}}
+{{template "foot" .}}

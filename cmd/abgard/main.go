@@ -43,6 +43,12 @@ ABGARD_ADMIN_TOKEN or ABGARD_ADMIN_TOKEN_FILE):
   abgard allowlist add KIND VALUE -reason TEXT [-ttl 720h]
   abgard allowlist remove KIND VALUE
   abgard killswitch status|on|off [-reason TEXT]
+  abgard incidents list [-status open|closed] [-limit N]
+  abgard incidents show INCIDENT_ID
+
+Offline:
+  abgard replay --dry-run -config FILE [-json] [-redact] EVENTS.ndjson
+      re-score recorded events with a config, in memory; writes nothing
   abgard version
 `
 
@@ -69,6 +75,10 @@ func main() {
 		err = allowlist(os.Args[2:])
 	case "killswitch":
 		err = killswitch(os.Args[2:])
+	case "incidents":
+		err = incidents(os.Args[2:])
+	case "replay":
+		err = replay(os.Args[2:])
 	case "healthcheck":
 		err = healthcheck(os.Args[2:])
 	case "version":
@@ -373,4 +383,105 @@ func killswitch(args []string) error {
 		return c.do("POST", "/v1/killswitch", map[string]any{"on": args[0] == "on", "reason": *reason}, nil)
 	}
 	return errors.New("usage: abgard killswitch status|on|off [-reason TEXT]")
+}
+
+func incidents(args []string) error {
+	if len(args) < 1 {
+		return errors.New("usage: abgard incidents list|show")
+	}
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "list":
+		fs := flag.NewFlagSet("incidents list", flag.ContinueOnError)
+		status := fs.String("status", "", "open or closed")
+		limit := fs.Int("limit", 50, "maximum incidents")
+		asJSON := fs.Bool("json", false, "print JSON")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		q := url.Values{"limit": {fmt.Sprint(*limit)}}
+		if *status != "" {
+			q.Set("status", *status)
+		}
+		if *asJSON {
+			return c.do("GET", "/v1/incidents?"+q.Encode(), nil, nil)
+		}
+		var out struct {
+			Incidents []struct {
+				ID, Status, Title string
+				MaxAction         string    `json:"max_action"`
+				Decisions         int       `json:"decision_count"`
+				Subjects          int       `json:"subject_count"`
+				LastActivity      time.Time `json:"last_activity_at"`
+			} `json:"incidents"`
+		}
+		if err := c.do("GET", "/v1/incidents?"+q.Encode(), nil, &out); err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tSTATUS\tSTRONGEST\tDECISIONS\tSUBJECTS\tLAST ACTIVITY\tTITLE")
+		for _, i := range out.Incidents {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\t%s\n", i.ID, i.Status, i.MaxAction, i.Decisions, i.Subjects, i.LastActivity.Format(time.RFC3339), i.Title)
+		}
+		return tw.Flush()
+	case "show":
+		if len(args) != 2 {
+			return errors.New("usage: abgard incidents show INCIDENT_ID")
+		}
+		return c.do("GET", "/v1/incidents/"+url.PathEscape(args[1]), nil, nil)
+	}
+	return errors.New("usage: abgard incidents list|show")
+}
+
+func replay(args []string) error {
+	fs := flag.NewFlagSet("replay", flag.ContinueOnError)
+	dry := fs.Bool("dry-run", false, "required: replay only simulates")
+	path := fs.String("config", "", "config file with the sources, kinds, detectors and policy to test")
+	asJSON := fs.Bool("json", false, "print JSON")
+	redact := fs.Bool("redact", false, "show subjects as hash prefixes instead of values")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	pos := fs.Args()
+	if !*dry {
+		return errors.New("replay only runs with --dry-run (it never writes anything)")
+	}
+	if *path == "" || len(pos) != 1 {
+		return errors.New("usage: abgard replay --dry-run -config FILE EVENTS.ndjson")
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(pos[0])
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	res, err := app.Replay(context.Background(), *cfg, f, *redact)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(res)
+	}
+	fmt.Printf("Replayed %d lines, %d events accepted. Decisions: %v\n", res.Lines, res.Events, res.ByAction)
+	for reason, n := range res.Rejected {
+		fmt.Printf("  rejected %d: %s\n", n, reason)
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "STRONGEST\tSUBJECT\tPROVENANCE\tDECISIONS\tFIRST\tRULES")
+	for _, s := range res.Subjects {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n", s.Strongest, s.Subject, s.Provenance, s.Decisions, s.First.Format(time.RFC3339), strings.Join(s.Rules, ","))
+	}
+	_ = tw.Flush()
+	for _, i := range res.Incidents {
+		fmt.Println("incident:", i)
+	}
+	return nil
 }

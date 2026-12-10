@@ -1,0 +1,18 @@
+{{template "head" .}}
+<h1>Explain a subject</h1>
+<form method="post" action="/ui/explain" class="row"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<select name="kind">{{range .Kinds}}<option>{{.}}</option>{{end}}</select>
+<input name="value" placeholder="value" required autocomplete="off"><button>Explain</button></form>
+{{if .Asked}}
+<h2><code>{{short .X.Key}}</code></h2>
+{{if .X.Allow}}<p>Allowlisted by {{.X.Allow.AddedBy}}: {{.X.Allow.Reason}}</p>{{end}}
+<h3>Decisions</h3>
+{{template "decision-rows" (dict . .X.Decisions)}}
+<h3>Events</h3>
+<table><thead><tr><th>Received</th><th>Source</th><th>Kind</th><th>Weight</th><th>Subjects</th><th>Fields</th><th>Ref</th></tr></thead><tbody>
+{{range .X.Events}}<tr><td>{{ts .ReceivedAt}}</td><td>{{.Source}}</td><td>{{.Kind}}</td><td>{{.Weight}}</td>
+<td>{{range .Subjects}}<code>{{short .Key}}</code>/{{.Provenance}} {{end}}</td>
+<td>{{range .Fields}}<code>{{.Name}}={{.Value}}</code> {{end}}</td><td>{{.EvidenceRef}}</td></tr>
+{{else}}<tr><td colspan="7" class="muted">No events.</td></tr>{{end}}</tbody></table>
+{{end}}
+{{template "foot" .}}

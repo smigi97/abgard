@@ -39,8 +39,11 @@ type Options struct {
 	RawKinds       []core.SubjectKind // kinds whose raw value is kept while a decision is active
 	Enforce        bool               // global enforcement; false = dry-run
 	MaxScoreTTL    time.Duration
-	Logger         *slog.Logger
-	Metrics        *metrics.Registry
+	Incidents      IncidentOptions
+	// Alert receives operator notifications. It must not block.
+	Alert   func(core.Notification)
+	Logger  *slog.Logger
+	Metrics *metrics.Registry
 }
 
 // Engine is safe for concurrent use.
@@ -86,6 +89,8 @@ func describe(m *metrics.Registry) {
 	m.Describe("abgard_checks_total", "counter", "Check answers by result.")
 	m.Describe("abgard_fail_open_total", "counter", "Checks answered allow because a dependency failed.")
 	m.Describe("abgard_cache_write_errors_total", "counter", "Decision cache writes that failed (repaired by reconcile).")
+	m.Describe("abgard_incidents_total", "counter", "Incidents by transition (opened, escalated, closed).")
+	m.Describe("abgard_incident_errors_total", "counter", "Incident grouping failures (decisions are unaffected).")
 }
 
 // Metrics returns the engine's registry.
@@ -148,8 +153,9 @@ func (e *Engine) Ingest(ctx context.Context, f core.RawFact) (IngestResult, erro
 			sigs = append(sigs, s...)
 		}
 	}
-	n, err := e.evaluate(ctx, sigs)
-	return IngestResult{Accepted: len(evs), Decisions: n}, err
+	created, err := e.evaluate(ctx, sigs)
+	e.groupIncidents(ctx, created, evs)
+	return IngestResult{Accepted: len(evs), Decisions: len(created)}, err
 }
 
 func (e *Engine) autoAllowlist(ctx context.Context, evs []core.Event) error {
@@ -186,7 +192,7 @@ type group struct {
 
 // evaluate scores signals and creates decisions. Proven and claimed
 // evidence for the same subject are grouped and scored separately.
-func (e *Engine) evaluate(ctx context.Context, sigs []core.Signal) (int, error) {
+func (e *Engine) evaluate(ctx context.Context, sigs []core.Signal) ([]core.Decision, error) {
 	groups := map[string]*group{}
 	var order []string
 	for _, s := range sigs {
@@ -209,29 +215,29 @@ func (e *Engine) evaluate(ctx context.Context, sigs []core.Signal) (int, error) 
 			g.notes = append(g.notes, s.Rule+": "+s.Note)
 		}
 	}
-	created := 0
+	var created []core.Decision
 	for _, k := range order {
-		ok, err := e.decide(ctx, groups[k])
+		d, err := e.decide(ctx, groups[k])
 		if err != nil {
 			return created, err
 		}
-		if ok {
-			created++
+		if d != nil {
+			created = append(created, *d)
 		}
 	}
 	return created, nil
 }
 
-func (e *Engine) decide(ctx context.Context, g *group) (bool, error) {
+func (e *Engine) decide(ctx context.Context, g *group) (*core.Decision, error) {
 	now := e.o.Clock.Now()
 	s := g.subject
 	score, err := e.o.Scores.AddDecayed(ctx, s.Key(), s.Provenance, g.weight, e.o.Policy.HalfLife, now)
 	if err != nil {
-		return false, fmt.Errorf("%w: score: %v", core.ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: score: %v", core.ErrUnavailable, err)
 	}
 	step, ok := e.o.Policy.StepFor(score)
 	if !ok {
-		return false, nil
+		return nil, nil
 	}
 	action := step.Action
 	// Block poisoning: claimed subjects never get more than watch.
@@ -240,25 +246,25 @@ func (e *Engine) decide(ctx context.Context, g *group) (bool, error) {
 	}
 	allow, err := e.o.Store.GetAllow(ctx, s.Key(), now)
 	if err != nil {
-		return false, fmt.Errorf("%w: allowlist: %v", core.ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: allowlist: %v", core.ErrUnavailable, err)
 	}
 	if allow != nil && action > core.ActionWatch {
 		action = core.ActionWatch
 	}
 	active, err := e.o.Store.ActiveFor(ctx, s.Key(), now)
 	if err != nil {
-		return false, fmt.Errorf("%w: decisions: %v", core.ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: decisions: %v", core.ErrUnavailable, err)
 	}
 	for _, d := range active {
 		if d.Action >= action {
-			return false, nil // already covered
+			return nil, nil // already covered
 		}
 	}
 	offence := 1
 	if action >= core.ActionThrottle {
 		n, err := e.o.Store.CountOffences(ctx, s.Key(), action, now.Add(-e.o.Policy.OffenceWindow), now)
 		if err != nil {
-			return false, fmt.Errorf("%w: offences: %v", core.ErrUnavailable, err)
+			return nil, fmt.Errorf("%w: offences: %v", core.ErrUnavailable, err)
 		}
 		offence = n + 1
 	}
@@ -290,10 +296,10 @@ func (e *Engine) decide(ctx context.Context, g *group) (bool, error) {
 		d.CreatedBy = d.CreatedBy[:200]
 	}
 	if err := d.Validate(); err != nil {
-		return false, err
+		return nil, err
 	}
 	if err := e.o.Store.CreateDecision(ctx, d); err != nil {
-		return false, fmt.Errorf("%w: create decision: %v", core.ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: create decision: %v", core.ErrUnavailable, err)
 	}
 	e.o.Metrics.Inc("abgard_decisions_total", "action", d.Action.String(), "mode", d.Mode.String())
 	if err := e.o.Cache.PutDecision(ctx, d.Subject.Key(), cached(d), now); err != nil {
@@ -303,7 +309,7 @@ func (e *Engine) decide(ctx context.Context, g *group) (bool, error) {
 	e.o.Logger.Info("decision", "id", d.ID, "subject_kind", d.Subject.Kind, "subject", d.Subject.Hash.Short(),
 		"provenance", d.Subject.Provenance.String(), "action", d.Action.String(), "mode", d.Mode.String(),
 		"score", d.Score, "offence", d.Offence, "expires_at", d.ExpiresAt, "rules", d.Rules)
-	return true, nil
+	return &d, nil
 }
 
 // ttlForAction picks the TTL of the ladder step matching the (possibly
@@ -557,9 +563,23 @@ func (e *Engine) Maintain(ctx context.Context, eventRetention, decisionRetention
 	if _, err := e.o.Store.PurgeEvents(ctx, now.Add(-eventRetention)); err != nil {
 		return err
 	}
-	_, err := e.o.Store.PurgeDecisions(ctx, now.Add(-decisionRetention))
+	if _, err := e.o.Store.PurgeDecisions(ctx, now.Add(-decisionRetention)); err != nil {
+		return err
+	}
+	_, err := e.o.Store.PurgeIncidents(ctx, now.Add(-decisionRetention))
 	return err
 }
+
+// Normalize returns the canonical form of a raw subject value.
+func (e *Engine) Normalize(kind core.SubjectKind, raw string) (string, error) {
+	return e.o.Hasher.Normalize(kind, raw)
+}
+
+// PingStore checks Postgres.
+func (e *Engine) PingStore(ctx context.Context) error { return e.o.Store.Ping(ctx) }
+
+// PingCache checks Redis.
+func (e *Engine) PingCache(ctx context.Context) error { return e.o.Cache.Ping(ctx) }
 
 // Ready checks both dependencies.
 func (e *Engine) Ready(ctx context.Context) error {

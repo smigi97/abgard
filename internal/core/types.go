@@ -218,3 +218,56 @@ var (
 	ErrNotFound           = errors.New("not found")
 	ErrUnavailable        = errors.New("dependency unavailable")
 )
+
+// Incident groups related decisions in a burst: decisions whose events share
+// a subject, or (optionally) come from the same source with the same event
+// kind, while the incident is active. It closes after a quiet period.
+type Incident struct {
+	ID             string
+	Status         string // "open" or "closed"
+	Title          string
+	Source         string
+	Kinds          []string
+	OpenedAt       time.Time
+	LastActivityAt time.Time
+	ClosedAt       *time.Time
+	DecisionCount  int
+	EventCount     int
+	SubjectCount   int
+	MaxAction      Action
+	// Loaded by GetIncident only.
+	Subjects  []IncidentSubject
+	Decisions []Decision
+}
+
+// Incident statuses.
+const (
+	IncidentOpen   = "open"
+	IncidentClosed = "closed"
+)
+
+// IncidentSubject is one subject seen in an incident.
+type IncidentSubject struct {
+	Key        SubjectKey
+	Provenance Provenance
+	FirstSeen  time.Time
+}
+
+// SubjectCount is a subject and how many decisions it received.
+type SubjectCount struct {
+	Key       SubjectKey
+	Decisions int
+	MaxAction Action
+}
+
+// Notification is an alert for operators. It must never carry raw
+// identifiers or secrets.
+type Notification struct {
+	Type       string // incident.opened, incident.escalated, incident.closed, dependency.down, dependency.up
+	Severity   string // info, warning, critical
+	Title      string
+	Text       string
+	IncidentID string
+	DedupeKey  string
+	At         time.Time
+}

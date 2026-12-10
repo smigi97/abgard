@@ -27,6 +27,7 @@ type AdminOptions struct {
 	Limiter *ratelimit.Limiter
 	Clock   core.Clock
 	Logger  *slog.Logger
+	UI      http.Handler // dashboard, mounted at /ui/ when set
 }
 
 type admin struct{ o AdminOptions }
@@ -70,6 +71,12 @@ func NewAdmin(o AdminOptions) http.Handler {
 	mux.Handle("POST /v1/explain", a.handle(route{auth.ScopeAdminRead, "explain", a.parseSubject(false, false), a.explain}))
 	mux.Handle("POST /v1/allowlist", a.handle(route{auth.ScopeAdminWrite, "allowlist.add", a.parseSubject(true, true), a.allowAdd}))
 	mux.Handle("DELETE /v1/allowlist", a.handle(route{auth.ScopeAdminWrite, "allowlist.remove", a.parseSubject(false, false), a.allowRemove}))
+	mux.Handle("GET /v1/incidents", a.handle(route{auth.ScopeAdminRead, "incidents.list", parseIncidentList, a.listIncidents}))
+	mux.Handle("GET /v1/incidents/{id}", a.handle(route{auth.ScopeAdminRead, "incidents.get", parseIncidentID, a.getIncident}))
+	if o.UI != nil {
+		mux.Handle("/ui/", o.UI)
+		mux.Handle("GET /{$}", http.RedirectHandler("/ui/", http.StatusSeeOther))
+	}
 	mux.Handle("GET /v1/killswitch", a.handle(route{auth.ScopeAdminRead, "", noInput, a.killGet}))
 	mux.Handle("POST /v1/killswitch", a.handle(route{auth.ScopeAdminWrite, "killswitch.set", parseKill, a.killSet}))
 	return secureHeaders(mux)
@@ -310,6 +317,56 @@ func (a *admin) killSet(ctx context.Context, w http.ResponseWriter, p parsed, _ 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"kill_switch": on})
+}
+
+type incidentListReq struct {
+	Status string
+	Limit  int
+}
+
+func parseIncidentList(r *http.Request, _ []byte) (parsed, error) {
+	p, err := parseLimit(r, nil)
+	if err != nil {
+		return p, err
+	}
+	st := r.URL.Query().Get("status")
+	if st != "" && st != core.IncidentOpen && st != core.IncidentClosed {
+		return parsed{}, errors.New("status must be open or closed")
+	}
+	p.req = incidentListReq{Status: st, Limit: p.req.(int)}
+	p.details["status"] = st
+	return p, nil
+}
+
+func parseIncidentID(r *http.Request, _ []byte) (parsed, error) {
+	iid := r.PathValue("id")
+	if !id.Valid(iid) {
+		return parsed{}, errors.New("invalid incident id")
+	}
+	return parsed{req: iid, target: "incident:" + iid}, nil
+}
+
+func (a *admin) listIncidents(ctx context.Context, w http.ResponseWriter, p parsed, _ string) {
+	req := p.req.(incidentListReq)
+	incs, err := a.o.Engine.ListIncidents(ctx, req.Status, req.Limit)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	out := make([]IncidentView, 0, len(incs))
+	for _, in := range incs {
+		out = append(out, viewIncident(in))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"incidents": out})
+}
+
+func (a *admin) getIncident(ctx context.Context, w http.ResponseWriter, p parsed, _ string) {
+	in, err := a.o.Engine.GetIncident(ctx, p.req.(string))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewIncident(in))
 }
 
 func (a *admin) fail(w http.ResponseWriter, err error) {

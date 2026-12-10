@@ -27,6 +27,7 @@ type Store struct {
 	allows    map[core.SubjectKey]core.AllowEntry
 	Audits    []core.AuditEntry
 	settings  map[string]bool
+	incidents map[string]*memIncident
 }
 
 // NewStore returns an empty store.

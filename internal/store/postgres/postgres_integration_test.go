@@ -134,3 +134,62 @@ func TestDecisionLifecycle(t *testing.T) {
 	}
 	_ = s.SetBool(ctx, "kill_switch", false, now)
 }
+
+func TestIncidentStore(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	var h1, h2 core.Hash
+	copy(h1[:], hash(byte(now.UnixNano()%250+1)))
+	copy(h2[:], hash(byte(now.UnixNano()%250+2)))
+	ip := core.SubjectKey{Kind: "ip", Hash: h1}
+	wallet := core.SubjectKey{Kind: "wallet", Hash: h2}
+	src := "src-" + id.New(now)[:8]
+
+	in := core.Incident{ID: id.New(now), Title: "claim.rejected from " + src, Source: src, Kinds: []string{"claim.rejected"}, OpenedAt: now}
+	if err := s.CreateIncident(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	d := core.Decision{ID: id.New(now), Subject: core.Subject{Kind: "ip", Hash: h1, Provenance: core.Proven}, Action: core.ActionBlock,
+		Mode: core.ModeEnforce, Score: 20, Offence: 1, Reason: "r", Rules: []string{"r"}, CreatedBy: "rule:r", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
+	if err := s.CreateDecision(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	before, after, err := s.AttachToIncident(ctx, in.ID, core.IncidentAttach{Decision: d, EventIDs: []string{id.New(now), id.New(now)},
+		Kinds: []string{"claim.rejected"}, Subjects: []core.IncidentSubject{{Key: ip, Provenance: core.Proven}, {Key: wallet, Provenance: core.Claimed}},
+		At: now, MaxSubjects: 10})
+	if err != nil || before.MaxAction != core.ActionAllow || after.MaxAction != core.ActionBlock || after.DecisionCount != 1 || after.EventCount != 2 || after.SubjectCount != 2 {
+		t.Fatalf("attach: %+v %+v %v", before, after, err)
+	}
+	// Found by a shared subject, and by kind only when asked to.
+	if got, err := s.FindOpenIncident(ctx, core.IncidentMatch{Subjects: []core.SubjectKey{wallet}, ActiveSince: now.Add(-time.Minute)}); err != nil || got == nil || got.ID != in.ID {
+		t.Fatalf("by subject: %+v %v", got, err)
+	}
+	other := core.SubjectKey{Kind: "ip", Hash: core.Hash{9}}
+	if got, _ := s.FindOpenIncident(ctx, core.IncidentMatch{Subjects: []core.SubjectKey{other}, Source: src, Kinds: []string{"claim.rejected"}, ActiveSince: now.Add(-time.Minute)}); got != nil {
+		t.Fatal("matched by kind without group_by_kind")
+	}
+	if got, _ := s.FindOpenIncident(ctx, core.IncidentMatch{Subjects: []core.SubjectKey{other}, Source: src, Kinds: []string{"claim.rejected"}, GroupByKind: true, ActiveSince: now.Add(-time.Minute)}); got == nil {
+		t.Fatal("not matched by kind with group_by_kind")
+	}
+	full, err := s.GetIncident(ctx, in.ID, 100)
+	if err != nil || len(full.Subjects) != 2 || len(full.Decisions) != 1 {
+		t.Fatalf("get: %+v %v", full, err)
+	}
+	closed, err := s.CloseQuietIncidents(ctx, now.Add(time.Second), now.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range closed {
+		if c.ID == in.ID && c.Status == core.IncidentClosed && c.ClosedAt != nil {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("incident not closed")
+	}
+	if top, err := s.TopSubjects(ctx, now.Add(-time.Minute), 1000); err != nil || len(top) == 0 {
+		t.Fatalf("top subjects: %v %v", top, err)
+	}
+}

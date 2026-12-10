@@ -92,3 +92,37 @@ func viewExplanation(x engine.Explanation) ExplanationView {
 	}
 	return v
 }
+
+// IncidentView is the admin API form of an incident.
+type IncidentView struct {
+	ID             string         `json:"id"`
+	Status         string         `json:"status"`
+	Title          string         `json:"title"`
+	Source         string         `json:"source"`
+	Kinds          []string       `json:"kinds"`
+	OpenedAt       time.Time      `json:"opened_at"`
+	LastActivityAt time.Time      `json:"last_activity_at"`
+	ClosedAt       *time.Time     `json:"closed_at,omitempty"`
+	DecisionCount  int            `json:"decision_count"`
+	EventCount     int            `json:"event_count"`
+	SubjectCount   int            `json:"subject_count"`
+	MaxAction      string         `json:"max_action"`
+	Subjects       []string       `json:"subjects,omitempty"`
+	Timeline       []DecisionView `json:"timeline,omitempty"`
+}
+
+func viewIncident(in core.Incident) IncidentView {
+	v := IncidentView{
+		ID: in.ID, Status: in.Status, Title: in.Title, Source: in.Source, Kinds: in.Kinds,
+		OpenedAt: in.OpenedAt, LastActivityAt: in.LastActivityAt, ClosedAt: in.ClosedAt,
+		DecisionCount: in.DecisionCount, EventCount: in.EventCount, SubjectCount: in.SubjectCount,
+		MaxAction: in.MaxAction.String(),
+	}
+	for _, s := range in.Subjects {
+		v.Subjects = append(v.Subjects, s.Key.String()+"/"+s.Provenance.String())
+	}
+	for _, d := range in.Decisions {
+		v.Timeline = append(v.Timeline, viewDecision(d))
+	}
+	return v
+}

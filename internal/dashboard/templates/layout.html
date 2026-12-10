@@ -1,0 +1,15 @@
+{{define "head"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>abgard</title><link rel="stylesheet" href="/ui/static/style.css"></head>
+<body>{{if .Actor}}<header><nav><strong>abgard</strong>
+<a href="/ui/">Overview</a><a href="/ui/decisions">Decisions</a><a href="/ui/incidents">Incidents</a><a href="/ui/explain">Explain</a></nav>
+<form method="post" action="/ui/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><span class="muted">{{.Actor}}</span> <button>Log out</button></form>
+</header>{{end}}<main>{{end}}
+{{define "foot"}}</main></body></html>{{end}}
+{{define "decision-rows"}}<table><thead><tr><th>Created</th><th>Action</th><th>Mode</th><th>Subject</th><th>Offence</th><th>Expires</th><th>Reason</th>{{if $.CanWrite}}<th></th>{{end}}</tr></thead><tbody>
+{{range .Rows}}<tr><td>{{ts .CreatedAt}}</td><td><span class="a-{{.Action}}">{{.Action}}</span></td><td>{{.Mode}}</td>
+<td><code>{{short .Subject.Key}}</code> <span class="muted">{{.Subject.Provenance}}</span></td><td>{{.Offence}}</td>
+<td>{{ts .ExpiresAt}}{{if .RevokedAt}} <span class="muted">revoked</span>{{end}}</td><td class="reason">{{.Reason}}</td>
+{{if $.CanWrite}}<td>{{if not .RevokedAt}}<form method="post" action="/ui/decisions/{{.ID}}/revoke" class="inline">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input name="reason" placeholder="reason" required maxlength="500"><button>Revoke</button></form>{{end}}</td>{{end}}</tr>
+{{else}}<tr><td colspan="8" class="muted">None.</td></tr>{{end}}</tbody></table>{{end}}

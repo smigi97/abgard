@@ -1,0 +1,8 @@
+{{template "head" .}}
+<h1>Incidents</h1>
+<p><a href="/ui/incidents">All</a> · <a href="/ui/incidents?status=open">Open</a> · <a href="/ui/incidents?status=closed">Closed</a></p>
+<table><thead><tr><th>Status</th><th>Title</th><th>Strongest</th><th>Decisions</th><th>Events</th><th>Subjects</th><th>Opened</th><th>Last activity</th></tr></thead><tbody>
+{{range .Incidents}}<tr><td>{{.Status}}</td><td><a href="/ui/incidents/{{.ID}}">{{.Title}}</a></td><td><span class="a-{{.MaxAction}}">{{.MaxAction}}</span></td>
+<td>{{.DecisionCount}}</td><td>{{.EventCount}}</td><td>{{.SubjectCount}}</td><td>{{ts .OpenedAt}}</td><td>{{ts .LastActivityAt}}</td></tr>
+{{else}}<tr><td colspan="8" class="muted">None.</td></tr>{{end}}</tbody></table>
+{{template "foot" .}}

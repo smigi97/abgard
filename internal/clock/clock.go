@@ -32,3 +32,12 @@ func (f *Fake) Advance(d time.Duration) {
 	f.t = f.t.Add(d)
 	f.mu.Unlock()
 }
+
+// Set moves the clock to t if t is later; it never goes backwards.
+func (f *Fake) Set(t time.Time) {
+	f.mu.Lock()
+	if t.After(f.t) {
+		f.t = t.UTC()
+	}
+	f.mu.Unlock()
+}
