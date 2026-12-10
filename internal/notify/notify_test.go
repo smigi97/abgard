@@ -137,3 +137,20 @@ func TestWebhookErrorHidesURL(t *testing.T) {
 		t.Fatalf("error leaks the webhook URL: %v", err)
 	}
 }
+
+// A failed alert is not recorded as sent, so the same alert can go out later.
+func TestFailedDeliveryIsNotDeduped(t *testing.T) {
+	r := &recorder{code: 500}
+	s := r.server(t)
+	w, _ := NewWebhook(s.URL, "json", "", true)
+	d := NewDispatcher([]core.Notifier{w}, 100, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)), metrics.New(), nil)
+	d.deliver(context.Background(), core.Notification{Text: "x", DedupeKey: "k"})
+	r.mu.Lock()
+	r.code = 200
+	r.mu.Unlock()
+	before := len(r.got)
+	d.deliver(context.Background(), core.Notification{Text: "x", DedupeKey: "k"})
+	if len(r.got) != before+1 {
+		t.Fatal("alert suppressed as a duplicate after a failed delivery")
+	}
+}

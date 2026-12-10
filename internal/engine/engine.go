@@ -255,9 +255,15 @@ func (e *Engine) decide(ctx context.Context, g *group) (*core.Decision, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: decisions: %v", core.ErrUnavailable, err)
 	}
+	mode := core.ModeDryRun
+	if e.o.Enforce {
+		mode = core.ModeEnforce
+	}
 	for _, d := range active {
-		if d.Action >= action {
-			return nil, nil // already covered
+		// Covered only by a decision at least as strong that is enforced, or
+		// when the new one would be dry-run anyway.
+		if d.Action >= action && (d.Mode == core.ModeEnforce || mode == core.ModeDryRun) {
+			return nil, nil
 		}
 	}
 	offence := 1
@@ -269,10 +275,6 @@ func (e *Engine) decide(ctx context.Context, g *group) (*core.Decision, error) {
 		offence = n + 1
 	}
 	ttl := e.o.Policy.TTLFor(Step{Action: action, TTL: ttlForAction(e.o.Policy, action, step)}, offence)
-	mode := core.ModeDryRun
-	if e.o.Enforce {
-		mode = core.ModeEnforce
-	}
 	subj := s
 	if !e.raw[s.Kind] || s.Provenance != core.Proven {
 		subj.Raw = ""
@@ -381,7 +383,7 @@ func (e *Engine) Check(ctx context.Context, keys []core.SubjectKey, enforce bool
 		if d == nil || !now.Before(d.ExpiresAt) || d.Action < core.ActionThrottle {
 			continue
 		}
-		if best == nil || d.Action > best.Action {
+		if best == nil || core.Outranks(d.Mode, d.Action, best.Mode, best.Action) {
 			best = d
 		}
 	}
@@ -452,7 +454,8 @@ func (e *Engine) refreshSubject(ctx context.Context, k core.SubjectKey, now time
 func strongest(ds []core.Decision) *core.Decision {
 	var best *core.Decision
 	for i := range ds {
-		if best == nil || ds[i].Action > best.Action || ds[i].Action == best.Action && ds[i].ExpiresAt.After(best.ExpiresAt) {
+		if best == nil || core.Outranks(ds[i].Mode, ds[i].Action, best.Mode, best.Action) ||
+			ds[i].Mode == best.Mode && ds[i].Action == best.Action && ds[i].ExpiresAt.After(best.ExpiresAt) {
 			best = &ds[i]
 		}
 	}

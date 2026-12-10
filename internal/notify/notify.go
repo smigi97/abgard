@@ -94,17 +94,26 @@ func (d *Dispatcher) admit(n core.Notification) (bool, string) {
 		return false, "dropped_rate"
 	}
 	d.sent = append(d.sent, now)
-	if n.DedupeKey != "" {
-		d.recent[n.DedupeKey] = now
-		if len(d.recent) > 10000 {
-			for k, t := range d.recent {
-				if now.Sub(t) >= d.dedupe {
-					delete(d.recent, k)
-				}
+	return true, ""
+}
+
+// delivered records the dedupe key after a successful send, so a failed
+// alert is not suppressed as a duplicate.
+func (d *Dispatcher) delivered(n core.Notification) {
+	if n.DedupeKey == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := d.now()
+	d.recent[n.DedupeKey] = now
+	if len(d.recent) > 10000 {
+		for k, t := range d.recent {
+			if now.Sub(t) >= d.dedupe {
+				delete(d.recent, k)
 			}
 		}
 	}
-	return true, ""
 }
 
 // Deliver sends synchronously (for tests and the worker).
@@ -113,6 +122,12 @@ func (d *Dispatcher) deliver(ctx context.Context, n core.Notification) {
 		d.m.Inc("abgard_notifications_total", "outcome", why)
 		return
 	}
+	ok := false
+	defer func() {
+		if ok {
+			d.delivered(n)
+		}
+	}()
 	for _, nt := range d.notifiers {
 		var err error
 		for attempt := 0; attempt < 3; attempt++ {
@@ -134,6 +149,7 @@ func (d *Dispatcher) deliver(ctx context.Context, n core.Notification) {
 			continue
 		}
 		d.m.Inc("abgard_notifications_total", "outcome", "sent")
+		ok = true
 	}
 }
 

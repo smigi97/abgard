@@ -368,7 +368,11 @@ func (s *Store) PurgeDecisions(ctx context.Context, before time.Time) (int64, er
 func (s *Store) AddAllow(ctx context.Context, e core.AllowEntry) error {
 	_, err := s.pool.Exec(ctx, `INSERT INTO allowlist (subject_kind, subject_hash, reason, added_by, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (subject_kind, subject_hash) DO UPDATE SET reason = $3, added_by = $4, created_at = $5,
+		ON CONFLICT (subject_kind, subject_hash) DO UPDATE SET
+		-- An automatic refresh never replaces an administrator's entry details.
+		reason = CASE WHEN allowlist.added_by LIKE 'admin:%' AND $4 NOT LIKE 'admin:%' THEN allowlist.reason ELSE $3 END,
+		added_by = CASE WHEN allowlist.added_by LIKE 'admin:%' AND $4 NOT LIKE 'admin:%' THEN allowlist.added_by ELSE $4 END,
+		created_at = $5,
 		expires_at = CASE WHEN allowlist.expires_at IS NULL OR $6::timestamptz IS NULL THEN NULL
 		                  ELSE greatest(allowlist.expires_at, $6::timestamptz) END`,
 		string(e.Key.Kind), e.Key.Hash[:], e.Reason, e.AddedBy, e.CreatedAt, e.ExpiresAt)

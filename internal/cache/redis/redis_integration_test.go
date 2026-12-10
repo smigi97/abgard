@@ -82,7 +82,15 @@ func TestDecisionCacheSemantics(t *testing.T) {
 	if err != nil || res[0].Decision == nil || res[0].Decision.ID != "b" || res[1].Decision != nil {
 		t.Fatalf("lookup: %+v %v", res, err)
 	}
-	if n, _ := c.PruneDecisions(ctx, map[string]struct{}{}); n != 1 {
+	// An enforcing decision replaces a stronger dry-run one, never the reverse.
+	k2 := key(11)
+	_ = c.PutDecision(ctx, k2, core.CachedDecision{ID: "dry", Action: core.ActionBlock, Mode: core.ModeDryRun, ExpiresAt: now.Add(time.Hour)}, now)
+	_ = c.PutDecision(ctx, k2, core.CachedDecision{ID: "enf", Action: core.ActionThrottle, Mode: core.ModeEnforce, ExpiresAt: now.Add(time.Hour)}, now)
+	_ = c.PutDecision(ctx, k2, core.CachedDecision{ID: "dry2", Action: core.ActionBlock, Mode: core.ModeDryRun, ExpiresAt: now.Add(time.Hour)}, now)
+	if res, _ := c.Lookup(ctx, []core.SubjectKey{k2}); res[0].Decision == nil || res[0].Decision.ID != "enf" {
+		t.Fatalf("mode ranking: %+v", res[0].Decision)
+	}
+	if n, _ := c.PruneDecisions(ctx, map[string]struct{}{"enf": {}}); n != 1 {
 		t.Fatal("prune did not remove the unknown decision")
 	}
 	if ok, _ := c.Remember(ctx, "k", "nonce-aaaaaaaaaaaaaaaa", time.Minute); !ok {

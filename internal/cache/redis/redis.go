@@ -98,12 +98,15 @@ func decodeDecision(s string) (core.CachedDecision, bool) {
 	return core.CachedDecision{ID: p[0], Action: core.Action(a), Mode: core.Mode(m), ExpiresAt: time.UnixMilli(ms).UTC()}, true
 }
 
-// putDecision keeps a stronger cached decision instead of weakening it.
+// putDecision keeps a cached decision that outranks the new one (enforcing
+// beats dry-run, then the stronger action; see core.Outranks).
 var putDecision = goredis.NewScript(`
 local cur = redis.call('GET', KEYS[1])
 if cur then
-  local a = tonumber(string.match(cur, '^[^|]*|(%d+)|'))
-  if a and a > tonumber(ARGV[2]) then return 0 end
+  local a, m = string.match(cur, '^[^|]*|(%d+)|(%d+)|')
+  a, m = tonumber(a), tonumber(m)
+  local na, nm = tonumber(ARGV[2]), tonumber(ARGV[4])
+  if a and m and (m > nm or (m == nm and a > na)) then return 0 end
 end
 redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
 return 1
@@ -116,7 +119,7 @@ func (c *Cache) PutDecision(ctx context.Context, k core.SubjectKey, d core.Cache
 	}
 	ctx, cancel := c.ctx(ctx)
 	defer cancel()
-	return putDecision.Run(ctx, c.c, []string{c.dkey(k)}, encodeDecision(d), int(d.Action), ttl.Milliseconds()).Err()
+	return putDecision.Run(ctx, c.c, []string{c.dkey(k)}, encodeDecision(d), int(d.Action), ttl.Milliseconds(), int(d.Mode)).Err()
 }
 
 func (c *Cache) DeleteDecision(ctx context.Context, k core.SubjectKey) error {

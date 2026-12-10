@@ -41,11 +41,19 @@ func (d Duration) D() time.Duration { return time.Duration(d) }
 type SecretRef struct {
 	Env  string `json:"env,omitempty"`
 	File string `json:"file,omitempty"`
+	// value is an in-memory secret (replay's throwaway secrets); it can
+	// never come from a config file.
+	value string
 }
+
+// InMemorySecret returns a reference to a secret held in memory.
+func InMemorySecret(v string) SecretRef { return SecretRef{value: v} }
 
 // Load reads the secret. Errors name the reference, never the value.
 func (s SecretRef) Load() ([]byte, error) {
 	switch {
+	case s.value != "":
+		return []byte(s.value), nil
 	case s.Env != "" && s.File != "":
 		return nil, errors.New("secret reference must set env or file, not both")
 	case s.Env != "":

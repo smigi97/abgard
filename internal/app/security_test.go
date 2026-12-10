@@ -589,3 +589,32 @@ func TestExplain(t *testing.T) {
 		t.Fatal("explain returns the raw IP")
 	}
 }
+
+// Turning enforcement on must not leave known attackers unenforced behind
+// their old dry-run decisions: new evidence creates enforcing decisions, and
+// the cache and checks prefer them.
+func TestEnforcementSwitchNotShadowedByDryRun(t *testing.T) {
+	dry := newHarness(t, func(c *config.Config) { c.Enforcement.Enabled = false })
+	for i := 0; i < 5; i++ {
+		dry.ingest("claim.rejected", map[string]string{"ip": "203.0.113.9"}, nil)
+	}
+	if _, c := dry.check("ip=203.0.113.9"); c.Action != "allow" || c.Would != "block" {
+		t.Fatalf("dry-run phase: %+v", c)
+	}
+	// Restart with enforcement on, same stores; the attacker keeps going.
+	live := newHarnessOn(t, nil, dry)
+	live.nonce.Store(1_000_000) // shared replay cache: never reuse a nonce
+	dry.clock.Advance(time.Minute)
+	for i := 0; i < 3; i++ {
+		live.ingest("claim.rejected", map[string]string{"ip": "203.0.113.9"}, nil)
+	}
+	if _, c := live.check("ip=203.0.113.9"); c.Action == "allow" {
+		t.Fatalf("attacker unenforced after enabling enforcement: %+v", c)
+	}
+	if err := live.parts.Engine.Reconcile(context.Background(), 1000); err != nil {
+		t.Fatal(err)
+	}
+	if _, c := live.check("ip=203.0.113.9"); c.Action == "allow" {
+		t.Fatalf("reconcile put the dry-run decision back in front: %+v", c)
+	}
+}

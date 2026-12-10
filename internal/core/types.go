@@ -152,6 +152,17 @@ func (m Mode) String() string {
 	return "dry-run"
 }
 
+// Outranks reports whether a decision with (mode a, action aa) takes
+// precedence over one with (mode b, action ba): an enforcing decision beats
+// any dry-run one, then the stronger action wins. Used wherever one decision
+// per subject is chosen, so a dry-run decision never hides an enforcing one.
+func Outranks(a Mode, aa Action, b Mode, ba Action) bool {
+	if a != b {
+		return a == ModeEnforce
+	}
+	return aa > ba
+}
+
 // Decision is a countermeasure against one subject. Every decision expires.
 type Decision struct {
 	ID        string

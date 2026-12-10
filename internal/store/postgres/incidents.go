@@ -112,7 +112,7 @@ func (s *Store) AttachToIncident(ctx context.Context, id string, a core.Incident
 		}
 		after, err = scanIncident(tx.QueryRow(ctx, `UPDATE incidents SET
 			last_activity_at = greatest(last_activity_at, $2),
-			kinds = (SELECT array_agg(DISTINCT k ORDER BY k) FROM unnest(kinds || $3::text[]) AS k),
+			kinds = coalesce((SELECT array_agg(DISTINCT k ORDER BY k) FROM unnest(kinds || $3::text[]) AS k), '{}'),
 			decision_count = (SELECT count(*) FROM incident_decisions WHERE incident_id = $1),
 			event_count = (SELECT count(*) FROM incident_events WHERE incident_id = $1),
 			subject_count = (SELECT count(*) FROM incident_subjects WHERE incident_id = $1),

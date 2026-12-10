@@ -145,3 +145,17 @@ func TestDependencyWatcher(t *testing.T) {
 		t.Fatalf("alerts %s", got)
 	}
 }
+
+// An automatic allowlist refresh keeps an administrator's reason and author.
+func TestAutoAllowlistKeepsAdminEntry(t *testing.T) {
+	h := newHarness(t, nil)
+	if w := h.adminReq("POST", "/v1/allowlist", testWriteToken, map[string]string{"kind": "account", "value": "buyer-1", "reason": "VIP, checked by support"}); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	h.ingest("payment.verified", map[string]string{"ip": "203.0.113.20", "account": "buyer-1"}, nil)
+	k, _ := h.parts.Engine.SubjectKey("account", "buyer-1")
+	e, _ := h.store.GetAllow(context.Background(), k, h.clock.Now())
+	if e == nil || e.Reason != "VIP, checked by support" || e.AddedBy != "admin:ops" || e.ExpiresAt != nil {
+		t.Fatalf("allowlist entry %+v", e)
+	}
+}

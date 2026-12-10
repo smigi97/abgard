@@ -263,6 +263,18 @@ func (s *Store) AddAllow(_ context.Context, e core.AllowEntry) error {
 		return err
 	}
 	defer s.mu.Unlock()
+	// Same merge rules as the Postgres upsert.
+	if old, ok := s.allows[e.Key]; ok {
+		if strings.HasPrefix(old.AddedBy, "admin:") && !strings.HasPrefix(e.AddedBy, "admin:") {
+			e.Reason, e.AddedBy = old.Reason, old.AddedBy
+		}
+		switch {
+		case old.ExpiresAt == nil || e.ExpiresAt == nil:
+			e.ExpiresAt = nil
+		case old.ExpiresAt.After(*e.ExpiresAt):
+			e.ExpiresAt = old.ExpiresAt
+		}
+	}
 	s.allows[e.Key] = e
 	return nil
 }
@@ -415,8 +427,11 @@ func (c *Cache) PutDecision(_ context.Context, k core.SubjectKey, d core.CachedD
 	if ttl <= 0 {
 		return nil
 	}
-	if old, ok := c.get(dkey(k)); ok && old.(core.CachedDecision).Action > d.Action {
-		return nil // never weaken a stronger cached decision
+	if old, ok := c.get(dkey(k)); ok {
+		o := old.(core.CachedDecision)
+		if core.Outranks(o.Mode, o.Action, d.Mode, d.Action) {
+			return nil // keep the decision that outranks the new one
+		}
 	}
 	c.set(dkey(k), d, ttl)
 	return nil

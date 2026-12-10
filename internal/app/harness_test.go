@@ -92,6 +92,13 @@ type harness struct {
 
 func newHarness(t *testing.T, mutate func(*config.Config)) *harness {
 	t.Helper()
+	return newHarnessOn(t, mutate, nil)
+}
+
+// newHarnessOn builds a second service over another harness's stores and
+// clock (to simulate a restart with a changed config).
+func newHarnessOn(t *testing.T, mutate func(*config.Config), shared *harness) *harness {
+	t.Helper()
 	t.Setenv("ABGARD_TEST_PEPPER", testPepper)
 	t.Setenv("ABGARD_TEST_SOURCE_KEY", testSourceKey)
 	t.Setenv("ABGARD_TEST_CHECK_TOKEN", testCheckToken)
@@ -109,6 +116,9 @@ func newHarness(t *testing.T, mutate func(*config.Config)) *harness {
 	}
 	clk := clock.NewFake(time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC))
 	st, ca := memstore.NewStore(), memstore.NewCache(clk)
+	if shared != nil {
+		clk, st, ca = shared.clock, shared.store, shared.cache
+	}
 	logs := &bytes.Buffer{}
 	al := &alertLog{}
 	p, err := Build(context.Background(), cfg, &Deps{Store: st, Cache: ca, Clock: clk, Alert: al.add}, NewLogger(logs, slog.LevelDebug))

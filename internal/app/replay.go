@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -82,13 +81,11 @@ func Replay(ctx context.Context, cfg config.Config, in io.Reader, redact bool) (
 
 	// Throwaway secrets: nothing is persisted or sent anywhere.
 	secret := func() string { b := make([]byte, 32); _, _ = rand.Read(b); return hex.EncodeToString(b) }
-	_ = os.Setenv("ABGARD_REPLAY_PEPPER", secret())
-	_ = os.Setenv("ABGARD_REPLAY_SOURCE", secret())
-	cfg.Pepper = config.SecretRef{Env: "ABGARD_REPLAY_PEPPER"}
+	cfg.Pepper = config.InMemorySecret(secret())
 	srcs := make([]config.Source, len(cfg.Sources))
 	attests := map[string][]core.SubjectKind{}
 	for i, s := range cfg.Sources {
-		s.Secret = config.SecretRef{Env: "ABGARD_REPLAY_SOURCE"}
+		s.Secret = config.InMemorySecret(secret())
 		srcs[i] = s
 		for _, k := range s.Attests {
 			attests[s.Name] = append(attests[s.Name], core.SubjectKind(k))
