@@ -5,7 +5,7 @@ Release tags are signed with an SSH key. This repository is configured for it
 
 ```
 gpg.format = ssh
-user.signingkey = ~/.ssh/id_ed25519.pub
+user.signingkey = ~/.ssh/abgard_signing.pub
 tag.gpgSign = true
 gpg.ssh.allowedSignersFile = .github/allowed_signers
 ```
@@ -17,7 +17,7 @@ keys allowed to sign releases.
 
 Add the same public key as a **signing key** so GitHub shows tags and commits as
 Verified: GitHub → Settings → SSH and GPG keys → New SSH key → Key type **Signing Key**,
-paste `~/.ssh/id_ed25519.pub`.
+paste `~/.ssh/abgard_signing.pub`.
 
 ## Steps
 
