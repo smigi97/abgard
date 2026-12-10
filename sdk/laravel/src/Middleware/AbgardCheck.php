@@ -12,7 +12,8 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Asks abgard before the request reaches the app.
  *
- * - block: 403, throttle: 429 with Retry-After
+ * - block: 403, throttle: 429 with Retry-After; JSON ({"message": ...}) when the
+ *   request expects JSON, plain text otherwise (messages in config abgard.messages)
  * - challenge: continues, with $request->attributes 'abgard.challenge' = true
  *   so the app can show its own challenge (e.g. Turnstile)
  * - dry-run: continues, with 'abgard.would' set to what would have happened
@@ -37,12 +38,11 @@ class AbgardCheck
         $request->attributes->set('abgard.decision', $decision);
 
         if ($decision->blocks()) {
-            return response('Forbidden', 403, ['Cache-Control' => 'no-store']);
+            return $this->deny($request, 403, (string) config('abgard.messages.block', 'Access denied.'), []);
         }
         if ($decision->throttles()) {
-            return response('Too Many Requests', 429, [
+            return $this->deny($request, 429, (string) config('abgard.messages.throttle', 'Too many attempts. Please wait a moment and try again.'), [
                 'Retry-After' => (string) $decision->retryAfter(),
-                'Cache-Control' => 'no-store',
             ]);
         }
         if ($decision->challenges()) {
@@ -53,5 +53,16 @@ class AbgardCheck
         }
 
         return $next($request);
+    }
+
+    /** @param array<string, string> $headers */
+    private function deny(Request $request, int $status, string $message, array $headers): Response
+    {
+        $headers['Cache-Control'] = 'no-store';
+        if ($request->expectsJson()) {
+            return response()->json(['message' => $message], $status, $headers);
+        }
+
+        return response($message, $status, $headers);
     }
 }

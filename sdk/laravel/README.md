@@ -1,6 +1,6 @@
 # abgard for Laravel
 
-A thin client for [abgard](../../README.md): report abuse events and check
+A thin client for [abgard](https://github.com/smigi97/abgard): report abuse events and check
 requests. Every failure fails open: if abgard is down or slow, your app behaves as
 if it were not installed. Runtime requirements are Laravel's own packages
 (12.x or 13.x) and PHP 8.2+; nothing else.
@@ -45,8 +45,8 @@ Route::middleware('abgard')->post('/purchase/confirm', ConfirmController::class)
 
 | abgard answer | Middleware |
 |---|---|
-| `block` | 403 |
-| `throttle` | 429 with `Retry-After` |
+| `block` | 403 (JSON `{"message": …}` for API requests; text in `abgard.messages`) |
+| `throttle` | 429 with `Retry-After` (JSON for API requests) |
 | `challenge` | continues; `$request->attributes->get('abgard.challenge') === true` |
 | dry-run | continues; `abgard.would` holds what would have happened |
 | error, timeout | continues (fail open) |
@@ -65,4 +65,4 @@ composer install
 vendor/bin/phpunit
 ```
 
-The signer is checked against the shared test vector in `docs/protocol.md`.
+The signer is checked against the shared test vector in [docs/protocol.md](https://github.com/smigi97/abgard/blob/main/docs/protocol.md).

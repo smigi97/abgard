@@ -41,6 +41,20 @@ final class MiddlewareTest extends TestCase
         $this->assertLessThanOrEqual(90, $retry);
     }
 
+    public function test_api_requests_get_json_errors(): void
+    {
+        $this->answer(['action' => 'block']);
+        $this->getJson('/protected')->assertStatus(403)->assertExactJson(['message' => 'Access denied.']);
+    }
+
+    public function test_api_throttle_is_json_with_configured_message(): void
+    {
+        $this->app['config']->set('abgard.messages.throttle', 'Slow down.');
+        $this->answer(['action' => 'throttle', 'until' => gmdate('c', time() + 30)]);
+        $res = $this->getJson('/protected')->assertStatus(429)->assertExactJson(['message' => 'Slow down.']);
+        $this->assertNotNull($res->headers->get('Retry-After'));
+    }
+
     public function test_challenge_continues_with_attribute(): void
     {
         $this->answer(['action' => 'challenge']);

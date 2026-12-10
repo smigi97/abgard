@@ -6,6 +6,11 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Laravel SDK: blocked and throttled API requests get JSON (`{"message": ...}`), with
+  configurable messages (`abgard.messages`). The SDK is also published on its own as
+  `smigi97/abgard-laravel`.
+
 ## [0.1.0] - 2026-12-10
 
 First public version.

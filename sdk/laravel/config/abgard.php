@@ -21,6 +21,12 @@ return [
     'check_connect_timeout' => 0.05,
     'check_account' => true,          // also check the authenticated user's id
 
+    // Messages for blocked and throttled requests (JSON {"message": ...} for API calls).
+    'messages' => [
+        'block' => 'Access denied.',
+        'throttle' => 'Too many attempts. Please wait a moment and try again.',
+    ],
+
     // Micro-cache of check answers (seconds). Errors are never cached.
     'cache_ttl' => 2,
     'cache_store' => env('ABGARD_CACHE_STORE'), // null = default store
