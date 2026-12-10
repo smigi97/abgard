@@ -20,6 +20,7 @@ import (
 	"github.com/smigi97/abgard/internal/core"
 	"github.com/smigi97/abgard/internal/dashboard"
 	"github.com/smigi97/abgard/internal/detect"
+	"github.com/smigi97/abgard/internal/enforce/cloudflare"
 	"github.com/smigi97/abgard/internal/enforce/denyfile"
 	"github.com/smigi97/abgard/internal/engine"
 	"github.com/smigi97/abgard/internal/httpapi"
@@ -268,7 +269,21 @@ func Build(ctx context.Context, cfg *config.Config, deps *Deps, logger *slog.Log
 		if err != nil {
 			return nil, err
 		}
-		p.Enforcers = append(p.Enforcers, enforcerLoop{e, df.Interval.D()})
+		p.Enforcers = append(p.Enforcers, enforcerLoop{e: e, interval: df.Interval.D()})
+	}
+	if cf := cfg.Enforcers.Cloudflare; cf.Enabled {
+		tok, err := cf.Token.Load()
+		if err != nil {
+			return nil, fmt.Errorf("cloudflare token: %w", err)
+		}
+		e, err := cloudflare.New(cloudflare.Options{
+			AccountID: cf.AccountID, ListID: cf.ListID, Token: string(tok), APIBase: cf.APIBase,
+			Enforce: cf.Enforce, MaxItems: cf.MaxItems, TakeOwnership: cf.TakeOwnership, VerifyEvery: cf.VerifyEvery.D(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		p.Enforcers = append(p.Enforcers, enforcerLoop{e: e, interval: cf.Interval.D()})
 	}
 	adminLimiter := ratelimit.New(cfg.Admin.RatePerSec, cfg.Admin.Burst, 1024, nil)
 	var ui http.Handler
@@ -298,28 +313,43 @@ func Build(ctx context.Context, cfg *config.Config, deps *Deps, logger *slog.Log
 type enforcerLoop struct {
 	e        core.Enforcer
 	interval time.Duration
+	failures int // consecutive failed syncs
 }
 
 // SyncEnforcers pushes the current active decisions to every enforcer once.
 func (p *Parts) SyncEnforcers(ctx context.Context) {
-	if len(p.Enforcers) == 0 {
-		return
+	for i := range p.Enforcers {
+		p.syncEnforcer(ctx, &p.Enforcers[i])
 	}
+}
+
+// syncEnforcer runs one enforcer. After three failures in a row it alerts
+// once; it alerts again when the enforcer recovers.
+func (p *Parts) syncEnforcer(ctx context.Context, l *enforcerLoop) {
 	ds, err := p.Engine.ActiveDecisions(ctx, 1_000_000)
 	if err != nil {
-		p.logger.Warn("enforcer sync skipped: store unavailable; keeping the last written state", "err", err)
+		p.logger.Warn("enforcer sync skipped: store unavailable; keeping the last pushed state", "enforcer", l.e.Name(), "err", err)
 		return
 	}
-	for _, l := range p.Enforcers {
-		changed, n, err := l.e.Sync(ctx, ds, p.Engine.Now(), p.Engine.KillSwitch())
-		if err != nil {
-			p.Engine.Metrics().Inc("abgard_enforcer_errors_total", "enforcer", l.e.Name())
-			p.logger.Error("enforcer sync failed", "enforcer", l.e.Name(), "err", err)
-			continue
+	changed, n, err := l.e.Sync(ctx, ds, p.Engine.Now(), p.Engine.KillSwitch())
+	name := l.e.Name()
+	if err != nil {
+		l.failures++
+		p.Engine.Metrics().Inc("abgard_enforcer_errors_total", "enforcer", name)
+		p.logger.Error("enforcer sync failed", "enforcer", name, "consecutive", l.failures, "err", err)
+		if l.failures == 3 {
+			p.Engine.Alert(core.Notification{Type: "enforcer.failing", Severity: "critical", Title: name + " enforcer failing",
+				Text: name + " enforcer failed 3 syncs in a row; the edge keeps its last state. See abgard logs.", DedupeKey: "enforcer:" + name + ":down"})
 		}
-		if changed {
-			p.logger.Info("enforcer updated", "enforcer", l.e.Name(), "entries", n)
-		}
+		return
+	}
+	if l.failures >= 3 {
+		p.Engine.Alert(core.Notification{Type: "enforcer.recovered", Severity: "info", Title: name + " enforcer recovered",
+			Text: name + " enforcer is syncing again.", DedupeKey: "enforcer:" + name + ":up"})
+	}
+	l.failures = 0
+	if changed {
+		p.logger.Info("enforcer updated", "enforcer", name, "entries", n)
 	}
 }
 
@@ -384,15 +414,10 @@ func (p *Parts) Serve(ctx context.Context) error {
 		w := &DependencyWatcher{Engine: p.Engine}
 		go loop(ctx, 10*time.Second, func() { w.Check(ctx) })
 	}
-	if len(p.Enforcers) > 0 {
-		p.SyncEnforcers(ctx)
-		every := p.Enforcers[0].interval
-		for _, l := range p.Enforcers[1:] {
-			if l.interval < every {
-				every = l.interval
-			}
-		}
-		go loop(ctx, every, func() { p.SyncEnforcers(ctx) })
+	for i := range p.Enforcers {
+		l := &p.Enforcers[i]
+		p.syncEnforcer(ctx, l)
+		go loop(ctx, l.interval, func() { p.syncEnforcer(ctx, l) })
 	}
 	servers := []*http.Server{
 		newServer(p.Config.Listen.API, p.API, 5*time.Second),

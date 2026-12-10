@@ -219,6 +219,18 @@
       "path": "/var/lib/abgard/nginx/deny.conf",
       "interval": "10s",
       "max_entries": 50000
+    },
+    "cloudflare": {
+      "enabled": false,
+      "enforce": false,
+      "account_id": "0123456789abcdef0123456789abcdef",
+      "list_id": "fedcba9876543210fedcba9876543210",
+      "token": {
+        "file": "/run/secrets/abgard_cloudflare_token"
+      },
+      "interval": "60s",
+      "verify_every": "5m",
+      "max_items": 9000
     }
   },
   "incidents": {

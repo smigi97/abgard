@@ -129,7 +129,24 @@ type Dashboard struct {
 
 // Enforcers configure push-style enforcement.
 type Enforcers struct {
-	DenyFile DenyFile `json:"deny_file"`
+	DenyFile   DenyFile   `json:"deny_file"`
+	Cloudflare Cloudflare `json:"cloudflare"`
+}
+
+// Cloudflare keeps a dedicated Cloudflare custom IP list equal to the active
+// enforced IP blocks. Token scope: Account > Account Filter Lists > Edit,
+// for this account only.
+type Cloudflare struct {
+	Enabled       bool      `json:"enabled"`
+	Enforce       bool      `json:"enforce"` // false: compute and log the diff only
+	AccountID     string    `json:"account_id"`
+	ListID        string    `json:"list_id"`
+	Token         SecretRef `json:"token"`
+	APIBase       string    `json:"api_base"` // default https://api.cloudflare.com/client/v4
+	Interval      Duration  `json:"interval"`
+	VerifyEvery   Duration  `json:"verify_every"`
+	MaxItems      int       `json:"max_items"`
+	TakeOwnership bool      `json:"take_ownership"`
 }
 
 // DenyFile writes active IP blocks to an nginx geo include file.
@@ -356,6 +373,15 @@ func (c *Config) applyDefaults() {
 	if c.Enforcers.DenyFile.Interval == 0 {
 		c.Enforcers.DenyFile.Interval = Duration(10 * time.Second)
 	}
+	if c.Enforcers.Cloudflare.Interval == 0 {
+		c.Enforcers.Cloudflare.Interval = Duration(60 * time.Second)
+	}
+	if c.Enforcers.Cloudflare.VerifyEvery == 0 {
+		c.Enforcers.Cloudflare.VerifyEvery = Duration(5 * time.Minute)
+	}
+	if c.Enforcers.Cloudflare.MaxItems == 0 {
+		c.Enforcers.Cloudflare.MaxItems = 9000
+	}
 	if c.Enforcers.DenyFile.MaxEntries == 0 {
 		c.Enforcers.DenyFile.MaxEntries = 50000
 	}
@@ -538,6 +564,23 @@ func (c *Config) Validate() error {
 	}
 	if d := c.Dashboard; d.SessionTTL.D() < time.Minute || d.SessionTTL.D() > 24*time.Hour || d.IdleTimeout.D() < time.Minute || d.IdleTimeout > d.SessionTTL {
 		add("dashboard.session_ttl must be 1m..24h and idle_timeout 1m..session_ttl")
+	}
+	if cf := c.Enforcers.Cloudflare; cf.Enabled {
+		if cf.Interval.D() < 30*time.Second || cf.Interval.D() > time.Hour {
+			add("enforcers.cloudflare.interval must be 30s..1h (Cloudflare limits list writes)")
+		}
+		if cf.VerifyEvery.D() < cf.Interval.D() || cf.VerifyEvery.D() > 24*time.Hour {
+			add("enforcers.cloudflare.verify_every must be interval..24h")
+		}
+		if cf.MaxItems < 1 || cf.MaxItems > 500000 {
+			add("enforcers.cloudflare.max_items must be 1..500000")
+		}
+		if cf.Token == (SecretRef{}) || cf.AccountID == "" || cf.ListID == "" {
+			add("enforcers.cloudflare needs account_id, list_id and token")
+		}
+		if cf.APIBase != "" && !strings.HasPrefix(cf.APIBase, "https://") {
+			add("enforcers.cloudflare.api_base must be https")
+		}
 	}
 	if len(c.TrustedProxies) == 0 && c.Responders.AuthRequest.Enforce {
 		add("responders.auth_request needs trusted_proxies: the nginx address must be trusted")
