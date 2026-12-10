@@ -1,0 +1,36 @@
+# Disposable Postgres and Redis for integration tests only. Not a deployment
+# example: no persistence, throwaway credentials, ports bound to localhost.
+#
+#   docker compose -f deploy/test/compose.yml up -d --wait
+#   ABGARD_TEST_PG_DSN=postgres://abgard:abgard-test@127.0.0.1:55432/abgard_test?sslmode=disable \
+#   ABGARD_TEST_REDIS_ADDR=127.0.0.1:56379 go test -tags integration ./...
+#   docker compose -f deploy/test/compose.yml down -v
+name: abgard-test
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: abgard
+      POSTGRES_PASSWORD: abgard-test
+      POSTGRES_DB: abgard_test
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U abgard -d abgard_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:56379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
