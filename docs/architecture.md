@@ -15,6 +15,9 @@ Security controls refer to `threat-model.md` by ID (S1, T5, [T-4] …).
 | Tools installed | Go 1.27.5 (checksum verified against go.dev), `govulncheck` v1.10.0, `staticcheck` 2026.2.2, all under `E:\Tools` |
 | Licence | Open: Apache-2.0 recommended, decided before P5 |
 
+P1 is built (see `docs/reports/p1.md`). Where the code differs from this document, the
+report's "Deviations" section and the ADRs in `docs/adr/` are current.
+
 ---
 
 ## 1. Shape
