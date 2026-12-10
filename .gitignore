@@ -23,3 +23,7 @@ Thumbs.db
 
 # Generated deployment secrets
 deploy/compose/secrets/
+
+# PHP SDK dependencies
+sdk/laravel/vendor/
+sdk/laravel/.phpunit.cache/
