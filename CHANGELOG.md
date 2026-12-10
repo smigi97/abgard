@@ -11,6 +11,11 @@ All notable changes are listed here. The format follows
   configurable messages (`abgard.messages`). The SDK is also published on its own as
   `smigi97/abgard-laravel`.
 
+### Fixed
+- Config defaults for `raw_subject_kinds` and `auto_allowlist_kinds` only name kinds the
+  config declares, so a deployment without an `account` kind (found while installing
+  the SDK in a Laravel app without user accounts) no longer fails validation.
+
 ## [0.1.0] - 2026-12-10
 
 First public version.

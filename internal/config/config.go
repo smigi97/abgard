@@ -369,11 +369,13 @@ func (c *Config) applyDefaults() {
 	if c.Retention.Decisions == 0 {
 		c.Retention.Decisions = Duration(180 * 24 * time.Hour)
 	}
+	// Defaults only name kinds the config declares: a deployment without
+	// accounts (or IPs) must not fail validation over a default it never chose.
 	if c.RawSubjectKinds == nil {
-		c.RawSubjectKinds = []string{"ip"}
+		c.RawSubjectKinds = c.declared("ip")
 	}
 	if c.AutoAllowlistKinds == nil {
-		c.AutoAllowlistKinds = []string{"account"}
+		c.AutoAllowlistKinds = c.declared("account")
 	}
 	if c.Responders.AuthRequest.ClientIPHeader == "" {
 		c.Responders.AuthRequest.ClientIPHeader = "X-Abgard-Client-IP"
@@ -422,6 +424,17 @@ func (c *Config) applyDefaults() {
 	if c.Admin.Burst == 0 {
 		c.Admin.Burst = 20
 	}
+}
+
+// declared returns the given kinds that are configured as subject kinds.
+func (c *Config) declared(kinds ...string) []string {
+	out := []string{}
+	for _, k := range kinds {
+		if _, ok := c.SubjectKinds[k]; ok {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // Validate checks the whole config and returns all problems found.

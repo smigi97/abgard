@@ -27,6 +27,23 @@ func TestMinimalValidAndSafeDefaults(t *testing.T) {
 	}
 }
 
+// Defaults must not name kinds the deployment does not have.
+func TestDefaultsOnlyUseDeclaredKinds(t *testing.T) {
+	noAccount := strings.Replace(minimal, `"subject_kinds": {"ip": {"type": "ip"}, "account": {}}`, `"subject_kinds": {"ip": {"type": "ip"}, "wallet": {}}`, 1)
+	c, err := Parse([]byte(noAccount))
+	if err != nil {
+		t.Fatalf("config without an account kind rejected: %v", err)
+	}
+	if len(c.AutoAllowlistKinds) != 0 || len(c.RawSubjectKinds) != 1 {
+		t.Fatalf("defaults: auto=%v raw=%v", c.AutoAllowlistKinds, c.RawSubjectKinds)
+	}
+	// An explicit setting that names an unknown kind is still an error.
+	bad := strings.Replace(noAccount, `"redis"`, `"auto_allowlist_kinds": ["account"], "redis"`, 1)
+	if _, err := Parse([]byte(bad)); err == nil {
+		t.Fatal("explicit unknown kind accepted")
+	}
+}
+
 func TestRejects(t *testing.T) {
 	cases := map[string][2]string{
 		"public admin listener":    {`"redis"`, `"listen": {"admin": "0.0.0.0:8082"}, "redis"`},
