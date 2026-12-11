@@ -10,6 +10,10 @@ All notable changes are listed here. The format follows
 - Laravel SDK: blocked and throttled API requests get JSON (`{"message": ...}`), with
   configurable messages (`abgard.messages`). The SDK is also published on its own as
   `smigi97/abgard-laravel`.
+- Laravel SDK 0.2.0: `report_queue` sends reports through the app's queue
+  (`SendReport` job, 3 tries with backoff, signed when it runs) so reports survive an
+  abgard restart; reports carry `occurred_at`; `Client::send()` separates retryable
+  failures (network, 429, 5xx) from permanent ones.
 
 ### Fixed
 - Config defaults for `raw_subject_kinds` and `auto_allowlist_kinds` only name kinds the

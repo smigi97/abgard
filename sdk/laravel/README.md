@@ -33,6 +33,10 @@ abgard_report('claim.rejected',
 ```
 
 Reports are sent after the response (`report_after_response`), so users never wait.
+To survive abgard restarts, send them through your queue instead:
+`ABGARD_REPORT_QUEUE=default` (optionally `ABGARD_REPORT_QUEUE_CONNECTION`). The
+`SendReport` job tries 3 times with backoff, signs when it runs, and drops a report that
+abgard refuses for good (logged).
 Put values from request bodies (wallets, emails) in subjects freely: abgard treats
 them as claimed and never blocks them. Only kinds your source attests (usually `ip`
 and `account`) can lead to throttles or blocks.

@@ -6,6 +6,7 @@
     "keywords": ["laravel", "security", "abuse", "rate-limiting", "fraud"],
     "require": {
         "php": "^8.2",
+        "illuminate/bus": "^12.0|^13.0",
         "illuminate/contracts": "^12.0|^13.0",
         "illuminate/http": "^12.0|^13.0",
         "illuminate/support": "^12.0|^13.0"

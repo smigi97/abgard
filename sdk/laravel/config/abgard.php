@@ -14,6 +14,10 @@ return [
     'report_connect_timeout' => 0.25,
     // Send reports after the response, so users never wait for abgard.
     'report_after_response' => true,
+    // Or send them through a queue (name, e.g. "default") with 3 tries and backoff,
+    // so reports survive an abgard restart. Empty = not queued.
+    'report_queue' => env('ABGARD_REPORT_QUEUE'),
+    'report_queue_connection' => env('ABGARD_REPORT_QUEUE_CONNECTION'), // null = default connection
 
     // Checking: a token with the "check" scope.
     'check_token' => env('ABGARD_CHECK_TOKEN', ''),

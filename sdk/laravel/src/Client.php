@@ -30,14 +30,35 @@ class Client
     }
 
     /**
-     * Reports one event. Subjects are identifiers (ip, account, wallet,
-     * email...); fields are evidence values. Which subjects abgard trusts as
-     * proven is decided by the server's source config, not here.
+     * Reports one event and never throws. Subjects are identifiers (ip, account,
+     * wallet, email...); fields are evidence values. Which subjects abgard trusts
+     * as proven is decided by the server's source config, not here.
      *
      * @param array<string, string|int> $subjects
      * @param array<string, string|int|float|bool> $fields
      */
-    public function report(string $kind, array $subjects, array $fields = [], ?string $evidenceRef = null): bool
+    public function report(string $kind, array $subjects, array $fields = [], ?string $evidenceRef = null, ?string $occurredAt = null): bool
+    {
+        try {
+            return $this->send($kind, $subjects, $fields, $evidenceRef, $occurredAt);
+        } catch (Throwable $e) {
+            $this->log->warning('abgard report failed', ['kind' => $kind, 'error' => $e::class]);
+
+            return false;
+        }
+    }
+
+    /**
+     * Sends one event, signed at the moment of sending (the server accepts a
+     * ±60 s window, so a queued report must be signed when it runs, not when it
+     * was queued). Returns true when accepted, false when abgard refused it for
+     * good (other 4xx: retrying cannot help). Throws RetryableReportException on
+     * network errors, 429 and 5xx, so a queue job can retry.
+     *
+     * @param array<string, string|int> $subjects
+     * @param array<string, string|int|float|bool> $fields
+     */
+    public function send(string $kind, array $subjects, array $fields = [], ?string $evidenceRef = null, ?string $occurredAt = null): bool
     {
         if (! $this->enabled() || $subjects === []) {
             return false;
@@ -48,6 +69,9 @@ class Client
         }
         if ($evidenceRef !== null) {
             $event['evidence_ref'] = $evidenceRef;
+        }
+        if ($occurredAt !== null) {
+            $event['occurred_at'] = $occurredAt;
         }
         $body = json_encode(['events' => [$event]], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $url = $this->url('/v1/events');
@@ -65,18 +89,19 @@ class Client
                 ->timeout((float) ($this->config['report_timeout'] ?? 1.0))
                 ->withBody($body, 'application/json')
                 ->post($url);
-            if ($response->status() !== 202) {
-                $this->log->warning('abgard report rejected', ['status' => $response->status(), 'kind' => $kind]);
-
-                return false;
-            }
-
-            return true;
         } catch (Throwable $e) {
-            $this->log->warning('abgard report failed', ['kind' => $kind, 'error' => $e::class]);
-
-            return false;
+            throw new RetryableReportException('abgard unreachable: '.$e::class, 0, $e);
         }
+        $status = $response->status();
+        if ($status === 202) {
+            return true;
+        }
+        if ($status === 429 || $status >= 500) {
+            throw new RetryableReportException('abgard answered '.$status);
+        }
+        $this->log->warning('abgard report rejected', ['status' => $status, 'kind' => $kind]);
+
+        return false;
     }
 
     /**
