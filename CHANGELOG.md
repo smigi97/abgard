@@ -16,6 +16,9 @@ All notable changes are listed here. The format follows
   failures (network, 429, 5xx) from permanent ones.
 
 ### Fixed
+- Minimum Go raised to 1.26.12, the first 1.26 release with the fixes for GO-2026-7037,
+  -7039, -7049, -7051 and -7052 (`net/http`, `mime/multipart`). CI always uses the newest
+  patch release. Release images were already built with go1.27.5 (patched).
 - Config defaults for `raw_subject_kinds` and `auto_allowlist_kinds` only name kinds the
   config declares, so a deployment without an `account` kind (found while installing
   the SDK in a Laravel app without user accounts) no longer fails validation.

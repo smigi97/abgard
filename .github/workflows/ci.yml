@@ -34,6 +34,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
+          check-latest: true # never test on a stale cached Go with known vulnerabilities
       - name: gofmt
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - name: go mod verify
@@ -77,6 +78,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.x"
+          check-latest: true
       - name: integration tests (real Postgres and Redis)
         env:
           ABGARD_TEST_PG_DSN: postgres://abgard:abgard-test@127.0.0.1:55432/abgard_test?sslmode=disable
@@ -92,6 +94,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.x"
+          check-latest: true
       - name: start the stack (nginx, abgard, Postgres, Redis)
         run: |
           sh deploy/compose/gen-secrets.sh
