@@ -102,6 +102,7 @@ go run ./cmd/abgard replay --dry-run -config demo/presale-attack/config.json /tm
   `killswitch`, `incidents list|show`, `replay --dry-run`.
 - Dashboard, incidents and alerts: [docs/dashboard.md](docs/dashboard.md).
 - Metrics: Prometheus text format on `/metrics` (admin listener, token required).
+- Background (abuse patterns, verifier pitfalls, principles): [docs/background.md](docs/background.md).
 - Design: [docs/architecture.md](docs/architecture.md), decisions in [docs/adr/](docs/adr/),
   phase reports in [docs/reports/](docs/reports/).
 
